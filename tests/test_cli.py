@@ -63,3 +63,11 @@ def test_bench_command_serves_from_a_config(tmp_path):
     finally:
         p.terminate()
         p.wait(timeout=10)
+
+
+def test_skill_description_fits_the_skill_list():
+    # Claude Code drops a skill's description from its list once the list is full, and long
+    # descriptions fill it first, so the trigger stays short and the detail lives in the body.
+    head = cli.SKILL.read_text().split("---")[1]
+    desc = next(line for line in head.splitlines() if line.startswith("description: "))
+    assert len(desc[len("description: "):]) <= 450

@@ -1,6 +1,6 @@
 ---
 name: 3d-review
-description: Use when reviewing a 3D design together with a person, through the 3d-review package (imported as review3d). Covers writing the person's requirements as board rows and proving each row can go red with a planted fault, building stages and serving the review bench, reading submissions after Publish all and answering every thread with a picture from the person's own camera, turning a moved or turned part into a lock that survives rebuilds and proving it with the step ledger, asking questions with pictures instead of prose, keeping the pictures current, the Penpot bridge for 2D outlines, and the failures that taught each rule.
+description: Use when reviewing a 3D design together with a person through the 3d-review package (imported as review3d). Covers writing their requirements as board rows proven by planted faults, serving the review bench, answering every thread with a picture from their own camera, and turning a moved or turned part into a lock the build keeps. Also use when a review picture is stale, a lock does not hold, or a question needs pictures instead of prose.
 ---
 
 # Reviewing a 3D design with a person
@@ -9,6 +9,9 @@ The person can see what is wrong long before they can say it in words. The bench
 on the model, the board turns what they asked for into checks that can fail, and the ledger proves
 the build kept what they fixed. Your job is to keep all three honest. Every rule below exists
 because a green check, a served picture or a confident sentence was once wrong while looking right.
+The sections below also cover reading submissions after Publish all, proving locks with the step
+ledger, keeping the pictures current, the Penpot bridge for flat outlines, and a catalogue of the
+failures that taught each rule.
 
 Two rules sit above the rest.
 
