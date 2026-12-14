@@ -49,6 +49,39 @@ def test_the_fingerprint_is_about_content_not_place_or_time(tmp_path):
     assert fresh.fingerprint(a.glob("*.py")) != fa
 
 
+def test_an_unchanged_file_is_read_once(tmp_path, monkeypatch):
+    proj, pkgs = _project(tmp_path)
+    first = fresh.import_closure("build", proj, pkgs)
+    fp = fresh.fingerprint(first)
+    reads = []
+    real = pathlib.Path.read_bytes
+    monkeypatch.setattr(pathlib.Path, "read_bytes", lambda self: reads.append(self) or real(self))
+    assert fresh.import_closure("build", proj, pkgs) == first
+    assert fresh.fingerprint(first) == fp
+    assert reads == []                                        # nothing changed, so nothing is read
+    (proj / "helper.py").write_text("x = 5\n")
+    assert fresh.fingerprint(first) != fp
+    assert [q.name for q in reads] == ["helper.py"]           # only the changed file is read again
+
+
+def test_a_change_that_keeps_the_size_and_the_time_is_still_seen(tmp_path):
+    # a file copied back with its old modification time (cp -p) and the same size: only the
+    # change time, which no copy can set back, tells the cached reading is old
+    proj, pkgs = _project(tmp_path)
+    (proj / "abcd.py").write_text("z = 0\n")
+    fp = fresh.fingerprint([proj / "helper.py"])
+    names = {f.name for f in fresh.import_closure("build", proj, pkgs)}
+    assert "abcd.py" not in names
+    for name, old, new in (("helper.py", "x = 1", "x = 9"), ("build.py", "import json", "import abcd")):
+        f = proj / name
+        st = f.stat()
+        f.write_text(f.read_text().replace(old, new))
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        assert (f.stat().st_size, f.stat().st_mtime_ns) == (st.st_size, st.st_mtime_ns)
+    assert fresh.fingerprint([proj / "helper.py"]) != fp
+    assert "abcd.py" in {f.name for f in fresh.import_closure("build", proj, pkgs)}
+
+
 def test_the_content_check_outranks_the_clock_both_ways(tmp_path):
     proj, pkgs = _project(tmp_path)
     stamps = fresh.Stamps(tmp_path / "out" / ".fingerprints.json")
