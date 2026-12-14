@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- **A watcher pass no longer reads every source file again when nothing changed.** `import_closure` and `fingerprint` now keep what each file held, keyed by its stat signature (device, inode, size, modification time and change time), and read a file again only when that signature moves. The change time is in the key because every write moves it and no copy can set it back, so a file copied back with its old modification time and the same size is still read again. A reading taken while the file was being written is not kept. Fingerprints are unchanged, so existing stamps still match. On a project of 46 source files whose stale check walks 15 import closures, one pass went from 0.334 to 0.044 CPU seconds, with peak memory unchanged (about 120 MB for the whole process, of which the kept readings are about 1.3 MB).
+
 ## 0.4.2
 
 - **`review3d.__version__` can no longer fall behind the release.** It was written by hand beside the version in pyproject.toml, so the two could drift apart. `__version__` now reads the version from the installed package's metadata with `importlib.metadata`, so pyproject.toml is the only place the version is written. A source tree that was never installed reads `0+unknown`. An editable install keeps the version it had when it was installed, so run `pip install -e .` again after changing the version. A new test checks that `__version__` matches pyproject.toml.

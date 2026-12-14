@@ -31,6 +31,47 @@ import re
 #: the `why` of a picture or stage that should exist and does not
 MISSING = "not on disk"
 
+# What each file held the last time it was read, with the stat signature it had then. A watcher
+# asks the same questions of the same files every pass, and almost always nothing has changed, so
+# a file is read and scanned again only when its signature moved. The signature carries the change
+# time (st_ctime), which every write moves and which no copy can set back, so a file copied back
+# with its old modification time and the same size is still read again.
+_READ = {}
+
+
+def _signature(path):
+    st = os.stat(path)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _cached(kind, path, make):
+    """`make(contents)` for this version of the file at `path`, computed once per version.
+
+    The signature is taken before and after, and a result is kept only when the two agree, so a
+    file written meanwhile is read again next time. Raises OSError as a read would."""
+    path = pathlib.Path(path)
+    key = (kind, os.fspath(path))
+    sig = _signature(path)
+    hit = _READ.get(key)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    if kind == "file":
+        raw = path.read_bytes()
+        value = (raw, hashlib.sha256(raw).hexdigest())
+    else:
+        value = make(_cached("file", path, None)[0])
+    if _signature(path) == sig:
+        _READ[key] = (sig, value)
+    return value
+
+
+def _bytes(path):
+    return _cached("file", path, None)[0]
+
+
+def _sha(path):
+    return _cached("file", path, None)[1]
+
 
 def _module_file(base, dotted):
     """The file for `dotted` (a.b.c) under a package folder `base` that holds package `a`."""
@@ -62,6 +103,13 @@ def import_closure(root, folder, packages=None, skip=(), resolve=None):
     from_pkg = re.compile(r"^\s*from\s+(" + names + r")(?:\.([\w.]+))?\s+import\s+(\([^)]*\)|[^\n#]+)", re.M)
     import_pkg = re.compile(r"^\s*import\s+((?:" + names + r")(?:\.[\w.]+)?)", re.M)
     relative = re.compile(r"^\s*from\s+(\.+)([\w.]*)\s+import\s+(\([^)]*\)|[^\n#]+)", re.M)
+    # the scan depends on which packages are followed, so a reading is kept per set of names
+    scan = tuple(sorted(packages))
+
+    def scan_imports(raw):
+        text = raw.decode("utf-8")
+        return (plain.findall(text), import_pkg.findall(text), from_pkg.findall(text),
+                relative.findall(text))
 
     def file_of(name):
         top = name.split(".")[0]
@@ -95,23 +143,24 @@ def import_closure(root, folder, packages=None, skip=(), resolve=None):
             continue
         out.add(f)
         try:
-            text = f.read_text()
+            found = _cached(("imports", scan), f, scan_imports)
         except OSError:
             continue
-        for a, b in plain.findall(text):
+        found_plain, found_import_pkg, found_from_pkg, found_relative = found
+        for a, b in found_plain:
             nxt = a or b
             if nxt and nxt not in packages:
                 queue.append(nxt)
-        for dotted in import_pkg.findall(text):
+        for dotted in found_import_pkg:
             queue.extend(with_parents(dotted))
-        for pkg, sub, imported in from_pkg.findall(text):
+        for pkg, sub, imported in found_from_pkg:
             base = f"{pkg}.{sub}" if sub else pkg
             queue.extend(with_parents(base))
             queue.extend(f"{base}.{n}" for n in imported_names(imported) if n)
         if name.split(".")[0] in packages:
             # relative imports inside a package: from .x import y, from .. import z
             here = name.split(".") if f.name == "__init__.py" else name.split(".")[:-1]
-            for dots, sub, imported in relative.findall(text):
+            for dots, sub, imported in found_relative:
                 up = here[: len(here) - (len(dots) - 1)] if len(dots) > 1 else here
                 base = ".".join(up + ([sub] if sub else []))
                 queue.append(base)
@@ -128,7 +177,7 @@ def _ordered(files):
     """
     def key(q):
         try:
-            return (q.name, hashlib.sha256(q.read_bytes()).hexdigest())
+            return (q.name, _sha(q))
         except OSError:
             return (q.name, "")
     return sorted({pathlib.Path(f) for f in files}, key=key)
@@ -141,7 +190,7 @@ def fingerprint(files, extra=()):
     for q in _ordered(files):
         try:
             h.update(q.name.encode())
-            h.update(q.read_bytes())
+            h.update(_bytes(q))
         except OSError:
             return None
     for b in extra:
