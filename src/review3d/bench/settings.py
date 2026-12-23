@@ -41,7 +41,8 @@ def load(path):
 
 def may_post(cfg):
     """The post check the settings ask for, or None when they have neither `post_from` nor
-    `post_devices`. An empty list is an answer too: it names nobody, so only this machine may post."""
+    `post_devices`. An empty list or an empty text is an answer too: it names nobody, so only this
+    machine may post."""
     if cfg.get("post_from") is None:
         if cfg.get("post_devices") is not None:
             raise ValueError("post_devices needs post_from beside it: name the users who may post "

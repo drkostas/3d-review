@@ -388,6 +388,24 @@ def test_a_repair_that_says_it_was_stopped_is_tried_again_and_one_that_broke_is_
         assert len(runs) == tries, error
 
 
+def test_a_forced_try_that_was_stopped_clears_an_older_failure():
+    errors, runs = [RuntimeError("broke"), watch.Stopped("paused"), RuntimeError("broke")], []
+
+    def repair(names):
+        runs.append(names)
+        raise errors[len(runs) - 1]
+
+    w = watch.Watcher(stale=lambda: ["front"], repair=repair, sources=lambda: [], quiet_s=0)
+    w.pass_once()
+    w.pass_once()
+    assert len(runs) == 1 and w.status()["failing"] == ["front"]
+    w.pass_once(force=True)                                  # the person asks for it, and it is stopped
+    assert w.status()["failing"] == []
+    w.pass_once()
+    w.pass_once()
+    assert len(runs) == 3 and w.status()["failing"] == ["front"]
+
+
 def test_the_imports_of_a_file_this_python_cannot_parse_are_followed(tmp_path):
     proj, pkgs = _project(tmp_path)
     for n in ("one", "two", "three", "four", "five", "six"):

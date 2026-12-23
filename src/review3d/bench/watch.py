@@ -151,8 +151,13 @@ class Watcher:
                 self._failed.pop(n, None)
             # A hold that began meanwhile may have stopped the repair halfway, and it can be over by now.
             # What the repair left behind did not fail, so it is tried again once nothing holds.
-            for n in () if stopped or self.held() else still:
-                self._failed[n] = newest if newest is not None else time.time()
+            # That holds for a name that had failed before, too: a forced try of it was not finished.
+            stopped = stopped or bool(self.held())
+            for n in still:
+                if stopped:
+                    self._failed.pop(n, None)
+                else:
+                    self._failed[n] = newest if newest is not None else time.time()
             self.state["last"] = sorted(set(late) - still)
             self.state["failing"] = sorted(self._failed)
             self.state["error"] = (f"still behind after their rebuild: {', '.join(sorted(still))}"

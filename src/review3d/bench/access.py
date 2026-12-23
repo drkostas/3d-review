@@ -60,8 +60,10 @@ def _address(text):
 
 
 def _listed(names):
-    """The names given, one written as plain text included: read letter by letter it would name nobody."""
-    return [names] if isinstance(names, str) else list(names or ())
+    """The names given, one written as plain text included: read letter by letter it would name nobody.
+    An empty name is no name, so an empty text means the same as an empty list."""
+    names = [names] if isinstance(names, str) else list(names or ())
+    return [n for n in names if str(n).strip()]
 
 
 def _own_name(host):
@@ -111,7 +113,7 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0, 
     Answers are kept for `ttl_s` seconds. `pages` are the bench's own addresses beside the ones that are
     known without it, as the browser shows them (for example "https://bench.example.org").
     """
-    pages = {_address(p) for p in _listed(pages)}
+    pages = {_address(p) for p in _listed(pages)} - {""}
     allowed = {str(x).lower() for x in _listed(logins)}
     named = {str(x).lower() for x in _listed(devices)} if devices is not None else None
     cache = {}
@@ -131,7 +133,7 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0, 
             return f"Tailscale does not know who {where} is"
         if login.lower() not in allowed:
             return f"{login} may not post to this bench"
-        if named is not None and (device or "").lower() not in named:
+        if named is not None and (not device or device.lower() not in named):
             return f"{login} may post to this bench, but not from {device or where}"
         return None
 
