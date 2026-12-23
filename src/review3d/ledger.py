@@ -122,11 +122,16 @@ def begin_run():
     _SEEN["steps"] = 0
 
 
-def _after_last_step():
-    """Log what changed after the pipeline's last step. No step follows it, so no entry check runs."""
+def _after_last_step(result=None):
+    """Log what changed after the pipeline's last step. No step follows it, so no entry check runs.
+
+    A part is read from `result`, what the pipeline returned, when that is a dict with the part in it,
+    because a pipeline may hand back copies. Any other part is read from the steps' own dict."""
     out = _RUN["out"]
     if out is None:
         return
+    if isinstance(result, dict):
+        out = {**out, **{p: m for p, m in result.items() if hasattr(m, "vertices")}}
     for p, last in list(_LAST.items()):
         if p not in _WATCH:
             continue
@@ -166,7 +171,7 @@ def install(mod, watch, names=None, pipeline=None):
             _RUN["inside"] = True
             try:
                 r = _f(*a, **k)
-                _after_last_step()
+                _after_last_step(r)
             finally:
                 _RUN.update(inside=False, out=None)      # the parts are not kept alive after the run
             return r

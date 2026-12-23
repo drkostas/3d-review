@@ -486,6 +486,19 @@ def test_an_outline_that_crosses_itself_keeps_all_it_encloses():
     assert sum(_mm2(o) for o in out.values()) == pytest.approx(750)
 
 
+def test_a_star_drawn_in_one_line_keeps_its_middle_and_a_gap_stays_open():
+    pytest.importorskip("shapely")
+    away = [(900, 0), (901, 0), (901, 1), (900, 1)]
+    star = [(50 * math.cos(math.pi / 2 + i * 4 * math.pi / 5), 50 * math.sin(math.pi / 2 + i * 4 * math.pi / 5))
+            for i in range(5)]
+    over = [(0, 0), (30, 0), (30, 30), (10, 30), (10, 10), (40, 10), (40, 20), (0, 20)]
+    # a 5 mm band bent round a square until its end lies over its start: the square in it is not drawn
+    band = [(0, 0), (30, 0), (30, 30), (1, 30), (1, 3), (5, 3), (5, 25), (25, 25), (25, 5), (0, 5)]
+    for name, line, mm2 in (("star", star, 2806.4), ("over", over, 900.0), ("band", band, 475.0)):
+        out = P.apply_cuts({name: line, "cut": away})
+        assert list(out) == [name] and _mm2(out[name]) == pytest.approx(mm2, abs=0.1), name
+
+
 # --------------------------------------------------------------------------- live
 
 def _live_settings():

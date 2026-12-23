@@ -557,16 +557,22 @@ def render_reply(sub_id, name=None, shadow=None, highlight=None, size=None, stag
             # A before picture of another aspect cannot be laid over the reply, so it is not used.
             if before is not None:
                 covered = ~empty
+                before = _resize(before, int(width), int(height))
                 if circle and not mark:
-                    # The page drew the circle into this before picture. Where it stuck out past the
-                    # model it is not material that was removed, so those pixels are left out.
+                    # The page drew the circle into this before picture, over the model and past it.
+                    # Its pixels take what the picture shows beside them, so it is not read as removed
+                    # material past the model, and leaves no gap in what was removed.
                     from scipy import ndimage
                     alone = trimesh.util.concatenate(circle)
                     seen = np.asarray(show.render(alone, eye=eye, target=at, size=(int(width), int(height)),
                                                   fov=fov, face_colors=np.ones((len(alone.faces), 3)),
                                                   bg=(0.0, 0.0, 0.0)))[..., :3].any(axis=2)
-                    covered |= ndimage.binary_dilation(seen, iterations=3)
-                arr = picture_shadow(_resize(before, int(width), int(height)), arr,
+                    seen = ndimage.binary_dilation(seen, iterations=3)
+                    if not seen.all():
+                        beside = ndimage.distance_transform_edt(seen, return_distances=False,
+                                                                return_indices=True)
+                        before = before[beside[0], beside[1]]
+                arr = picture_shadow(before, arr,
                                      after_mask=covered)
     n = name or f"{sub_id}-reply-{len([e for e in d['thread'] if e.get('shot')]) + 1}.png"
     out = SUBS / n

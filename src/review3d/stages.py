@@ -67,6 +67,16 @@ def _frame(mesh):
     cov[np.abs(cov) < 1e-9 * np.trace(cov)] = 0.0
     spread, ax = np.linalg.eigh(cov)
     spread, ax = np.sqrt(np.maximum(spread[::-1], 0.0)), ax.T[::-1].copy()
+    # An axis has no direction of its own, and the page says "-its long axis". Each one points to the
+    # side where the part reaches further out, so it turns with the part. On a part that is the same
+    # on both sides it points along the world axis it is nearest to.
+    for k in range(2):
+        a, b, c = (tri @ ax[k]).T
+        lean = float(w @ (a**3 + b**3 + c**3 + (a + b) * (b + c) * (c + a) - a * b * c)) / 10.0
+        if abs(lean) <= 1e-3 * max(spread[k], 1e-9) ** 3:
+            lean = ax[k][np.argmax(np.abs(ax[k]) > np.abs(ax[k]).max() - 1e-6)]
+        if lean < 0:
+            ax[k] = -ax[k]
     if np.linalg.det(ax) < 0:
         ax[2] = -ax[2]
     return {

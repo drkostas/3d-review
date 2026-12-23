@@ -1,4 +1,5 @@
 """The step ledger, on a small pipeline written to a real module file."""
+import inspect
 import importlib.util
 import sys
 import textwrap
@@ -204,6 +205,19 @@ def test_a_move_a_turn_and_a_size_are_still_moves(shapes):
     shapes.CHANGE = None
     shapes.build()
     assert ledger.after_seam("lid", "_hold") == []
+
+
+def test_a_move_in_the_copies_a_pipeline_returns_is_logged(shapes):
+    def build_and_copy(real=shapes.build):
+        out = {n: m.copy() for n, m in real().items()}
+        out["lid"].apply_translation((0, 0, 9))
+        return out
+    build_and_copy.__name__ = "build"
+    names = ledger.steps_in(inspect.getsource(shapes), "build")
+    shapes.build = build_and_copy
+    ledger.install(shapes, {"lid"}, names=names, pipeline="build")
+    shapes.build()
+    assert [(e["step"], e["what"], e["mm"]) for e in ledger.after_seam("lid", "_hold")] == [("after _late", "moved", 9.0)]
 
 
 def test_a_move_after_the_last_step_is_logged(shapes):

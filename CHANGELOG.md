@@ -4,18 +4,18 @@
 
 Places where the package said "current", "held" or "green" and it was not so. Each has a test that fails on 0.4.6.
 
-- **The freshness check follows every way of writing an import.** It read imports line by line, so `import os, helper`, an import inside `try:`, a folder's module (`from sub.part import x`) and a list with a comment in it were missed, and a picture stayed "current" after that file changed. The files are now parsed. **Every picture whose sources grow by this reads as stale once.**
+- **The freshness check follows every way of writing an import.** It read imports line by line, so `import os, helper`, an import inside `try:`, a folder's module (`from sub.part import x`) and a list with a comment in it were missed, and a picture stayed "current" after that file changed. The files are now parsed, and one that the running Python cannot parse is read line by line. **Every picture whose sources grow by this reads as stale once.**
 - **`import_closure` raises `FileNotFoundError` when the builder has no file.** With its name misspelt it returned no files, and a fingerprint of no files never changes.
 - **The ledger logs a part that changed shape.** A pulled corner, a mirror image or a stretch along one axis keeps the number of corners, and was logged as a small move or not at all. Such a part is now `"what": "reshaped"`, with `off_mm`, the furthest a corner lies from the best rigid move.
-- **The ledger logs what the pipeline does after its last step**, as `after <step>`. No step followed it, so nothing looked.
+- **The ledger logs what the pipeline does after its last step**, as `after <step>`. No step followed it, so nothing looked. A pipeline that returns copies in a new dict is followed too.
 - **`apply_cuts` no longer overwrites a part with a cut piece.** With a part called "bar_2" on the page, the second piece of "bar" replaced it. The piece now takes the next free number.
-- **`apply_cuts` keeps all of an outline that crosses itself.** One half of it was dropped.
-- **A board row with one number missing is unknown.** A bar that takes the largest of several passed over it and read green. An empty reading is unknown too.
-- **Two processes cannot hold the rebuild lock at once.** Both could read it as free before either wrote its name.
+- **`apply_cuts` keeps all of an outline that crosses itself.** One half of a bow tie was dropped. Every place the line goes round is kept, as a drawing program fills it, so a star drawn in one line keeps its middle.
+- **A board row with one number missing is unknown.** A bar that takes the largest of several passed over it and read green.
+- **Two processes cannot hold the rebuild lock at once.** Both could read it as free before either wrote its name. On Windows, which has no `fcntl`, that is still possible.
 - **Access: `post_devices` without `post_from` is refused at the start, and an empty list names nobody.** Both left the bench open to every caller.
-- **Access: a post from a page of another website is refused** when `post_from` is set. A site open in the reviewer's browser could post to the bench in their name.
-- **A reply with `mark=False` no longer shows the circle as removed material** where it stuck out past the model.
-- **A part's long axis is measured on its surface.** Corners crowd where a mesh is finely detailed, and a rod with a fine collar had its long axis across it.
+- **Access: a post from a page of another website is refused** when `post_from` is set. A site open in the reviewer's browser could post to the bench in their name, also by pointing its own name at the bench. A page is taken for the bench's own when its address is this machine's, a Tailscale address, a `.ts.net` name or a name without a dot, and is the one the request is for. **Behind any other name, or a proxy that changes the `Host` header without `X-Forwarded-Host`, list the bench's address in the new setting `post_pages`**, or its own page is refused. Without `post_from` nothing is checked, as before.
+- **A reply with `mark=False` no longer shows the circle as removed material** where it stuck out past the model, and leaves no gap in the material that was removed.
+- **A part's long axis is measured on its surface.** Corners crowd where a mesh is finely detailed, and a rod with a fine collar had its long axis across it. Each axis now points to the side where the part reaches further out, so it turns with the part. `spread` in `stages.json` is measured on the surface too, so its numbers are smaller (a 40 x 24 x 16 box read 20, 12, 8 and reads 13.6, 8.9, 6.5).
 
 ## 0.4.6
 

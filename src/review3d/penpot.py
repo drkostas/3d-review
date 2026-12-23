@@ -710,6 +710,15 @@ def _rings_from_object(obj: dict, objects: Mapping[str, dict]) -> list[list[Poin
 
 # --------------------------------------------------------------------------- cuts
 
+def _times_round(ring, spot) -> int:
+    """How many times the closed line `ring` goes round `spot`, counted with its direction."""
+    n = 0
+    for (x0, y0), (x1, y1) in zip(ring, [*ring[1:], ring[0]]):
+        if (y0 > spot.y) != (y1 > spot.y) and x0 + (spot.y - y0) * (x1 - x0) / (y1 - y0) > spot.x:
+            n += 1 if y1 > y0 else -1
+    return n
+
+
 def _flat(geom):
     """The single shapes in a shapely geometry, however deep they are nested."""
     parts = getattr(geom, "geoms", None)
@@ -728,20 +737,23 @@ def apply_cuts(outlines: Mapping[str, Any], prefix: str = CUT_PREFIX,
     mm2 are discarded. Needs ``shapely``.
     """
     try:
-        from shapely.geometry import Polygon
-        from shapely.ops import unary_union
-        from shapely.validation import make_valid
+        from shapely.geometry import LinearRing, Polygon
+        from shapely.ops import polygonize, unary_union
     except ImportError as err:            # pragma: no cover - depends on the environment
         raise ImportError("apply_cuts needs the 'shapely' package") from err
 
     norm = {name: normalise(o) for name, o in outlines.items()}
 
     def solid(ring):
-        """What a ring encloses, all of it when the ring crosses itself (a bow tie has two halves)."""
+        """What a ring encloses, all of it when the ring crosses itself (a bow tie, a star in one line).
+
+        A drawing program fills every place the line goes round, however often, so the middle of a star
+        is filled too. A gap the line only passes on its way stays open."""
         p = Polygon(ring)
         if p.is_valid:
             return p
-        return unary_union([g for g in _flat(make_valid(p)) if g.geom_type == "Polygon"])
+        places = polygonize(unary_union(LinearRing(ring)))
+        return unary_union([g for g in places if _times_round(ring, g.representative_point())])
 
     def shape(o):
         p = Polygon(o["outer"], o["holes"])

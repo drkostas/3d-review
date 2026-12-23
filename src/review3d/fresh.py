@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 
 try:
     import fcntl
@@ -88,6 +89,25 @@ def _module_file(base, dotted):
     return None
 
 
+def _imports_by_line(raw):
+    """The imports of a file this Python cannot parse, read from its lines, in `scan_imports`' form.
+
+    The file may be half-written, or finished and written for a newer Python than the one that runs
+    the check. Skipping it would lose every file it imports, and a picture would stay "current" after
+    one of those changed. A line of text that only looks like an import costs nothing, because a name
+    without a file is not followed."""
+    text = re.sub(r"#[^\n]*", "", raw.decode("utf-8", "replace")).replace("\\\n", " ")
+    start, end = r"(?:^|[;:])[ \t]*", r"(\([^)]*\)|[^\n;]+)"
+
+    def names(part):
+        return tuple(n.split()[0] for n in part.strip("() \t\r\n").split(",") if n.split())
+
+    found = [(0, n, ()) for m in re.finditer(start + r"import[ \t]+" + end, text, re.M) for n in names(m[1])]
+    found += [(len(m[1]), m[2], names(m[3])) for m in re.finditer(
+        start + r"from[ \t]*(\.*)[ \t]*([\w.]*)[ \t]+import\b[ \t]*" + end, text, re.M)]
+    return found
+
+
 def import_closure(root, folder, packages=None, skip=(), resolve=None):
     """Every source file that module `root` (a file `root.py` in `folder`) reaches by import.
 
@@ -107,8 +127,12 @@ def import_closure(root, folder, packages=None, skip=(), resolve=None):
 
     def scan_imports(raw):
         """Every import in one file, as (dots before the module, the module, the names taken from it)."""
+        try:
+            tree = ast.parse(raw)
+        except (SyntaxError, ValueError):
+            return _imports_by_line(raw)
         found = []
-        for node in ast.walk(ast.parse(raw)):
+        for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 found += [(0, n.name, ()) for n in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -146,8 +170,6 @@ def import_closure(root, folder, packages=None, skip=(), resolve=None):
             found = _cached("imports", f, scan_imports)
         except OSError:
             continue
-        except (SyntaxError, ValueError):
-            continue            # half-written: its own bytes are in the fingerprint, so mending it dates the picture
         here = name.split(".") if f.name == "__init__.py" else name.split(".")[:-1]
         for level, module, taken in found:
             # `from .x import y` counts from this file's own package, `from ..x` from the one above it
@@ -315,7 +337,10 @@ def lock(path):
     """Hold `path` as the one rebuild running: yields True when held, False when another live
     process holds it. The holder's pid is in the file, so a lock left by a killed process is
     noticed and taken over. It is reentrant within a process, so a rebuild that calls another
-    rebuild step does not wait on itself."""
+    rebuild step does not wait on itself.
+
+    Without `fcntl` (on Windows) the pid is read and written in two steps, so two processes that start
+    at the same moment can both hold it."""
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     me = os.getpid()
@@ -333,7 +358,13 @@ def lock(path):
         yield True
     finally:
         try:
-            if path.exists() and path.read_text().strip() == str(me):
-                path.unlink()
+            if fcntl is None:                # an open file cannot be removed there
+                if path.read_text().strip() == str(me):
+                    path.unlink()
+            else:
+                # removed while it is held for reading, so nobody can take a file that is going away
+                with _only_reader(path) as f:
+                    if _pid_in(f) in (0, me):
+                        path.unlink()
         except OSError:
             pass

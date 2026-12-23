@@ -352,6 +352,41 @@ def test_a_half_written_file_still_dates_the_picture(tmp_path):
     assert fresh.fingerprint(fresh.import_closure("build", proj, pkgs)) != before
 
 
+def test_the_imports_of_a_file_this_python_cannot_parse_are_followed(tmp_path):
+    proj, pkgs = _project(tmp_path)
+    for n in ("one", "two", "three", "four", "five"):
+        (proj / f"{n}.py").write_text("")
+    (proj / "build.py").write_text(
+        "import json, one as o\ndef make(x) -> !! newer syntax:\n    import helper; import two\n"
+        "    from three import (a,  # why, so\n        b)\ntry: from mylib . shapes import ball\nexcept: pass\n"
+        "from mylib.shapes import ball\nfrom . import four\n# import five\n")
+    names = {f.name for f in fresh.import_closure("build", proj, pkgs)}
+    assert names == {"build.py", "one.py", "helper.py", "two.py", "three.py", "four.py",
+                     "shapes.py", "core.py", "__init__.py"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the lock between processes needs fcntl")
+def test_a_lock_is_not_removed_while_another_reads_it(tmp_path):
+    path, held, end = tmp_path / ".lock", threading.Event(), threading.Event()
+
+    def holder():
+        with fresh.lock(path) as mine:
+            assert mine
+            held.set()
+            end.wait(20)
+
+    t = threading.Thread(target=holder)
+    t.start()
+    assert held.wait(20)
+    with fresh._only_reader(path) as f:          # another process looks who holds it, while the holder ends
+        end.set()
+        t.join(0.5)
+        assert t.is_alive() and path.exists()
+        assert fresh._pid_in(f) == os.getpid()
+    t.join(20)
+    assert not t.is_alive() and not path.exists()
+
+
 _RACER = """
 import os, sys, time
 sys.path.insert(0, {src!r})

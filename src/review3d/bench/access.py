@@ -17,7 +17,10 @@ How each request is judged:
   trusted on this path, because a direct caller can send any header it likes.
 - From anywhere else: refused.
 - Whoever asks, a page of another website is refused. A browser sends a page's address (`Origin`) with
-  each post, and any site the reviewer has open could otherwise post to the bench in their name.
+  each post, and any site the reviewer has open could otherwise post to the bench in their name. A
+  website can also point its own name at the bench, so the address has to be this machine's, a
+  Tailscale address, a name ending in `.ts.net` or a name without a dot. Give `pages` when the
+  reviewer opens the bench under any other name, or through a proxy that changes the `Host` header.
 
 A check returns None to allow a post, or the reason it was refused, which the caller is shown.
 """
@@ -51,35 +54,59 @@ def whois(ip, cli="tailscale"):
     return (d.get("UserProfile") or {}).get("LoginName"), name, list(node.get("Tags") or [])
 
 
-def _other_site(headers, loopback_only):
-    """The website a post came from when it is not the bench's own page, or None.
+def _address(text):
+    """A page's address as it is compared: the host, with its port when that is not the usual one."""
+    return str(text or "").strip().lower().split("://")[-1].strip("/")
+
+
+def _own_name(host):
+    """True for a name that no website can point at the bench: this machine's own, a Tailscale address,
+    a Tailscale name in full, or a name without a dot (the short Tailscale one)."""
+    try:
+        ip = _ip(host)
+    except ValueError:
+        return host.endswith(".ts.net") or "." not in host
+    return ip.is_loopback or any(ip in net for net in TAILNET)
+
+
+def _other_site(headers, direct, pages=()):
+    """The website a post came from when it is not a page of the bench, or None.
 
     A program sends no `Origin`. A page of the bench sends the address the browser has open, which is
-    also the host the request is for. With `loopback_only` (no proxy in between) that host has to be
-    this machine's own name, since a site can point its own name at this machine.
+    also the host the request is for. That is not enough by itself, because a website can point its own
+    name at the bench, and the two agree then. So the name has to be one that only the reviewer's side
+    can give out (`_own_name`), and with `direct` (this machine, no proxy) it has to be this machine's.
+    A page listed in `pages` is always the bench's own.
     """
     origin = str(headers.get("Origin") or "").strip()
     if not origin:
         return None
-    at = urllib.parse.urlsplit(origin)
-    if loopback_only:
+    try:
+        host = urllib.parse.urlsplit(origin).hostname or ""
+    except ValueError:
+        return origin
+    if _address(origin) in pages:
+        return None
+    if direct:
         try:
-            own = at.hostname == "localhost" or _ip(at.hostname).is_loopback
+            own = host == "localhost" or _ip(host).is_loopback
         except ValueError:
             own = False
     else:
-        own = bool(at.netloc) and at.netloc.lower() in {
-            str(headers.get(h) or "").strip().lower() for h in ("Host", "X-Forwarded-Host")}
+        own = bool(host) and _own_name(host) and _address(origin) in {
+            _address(headers.get(h)) for h in ("Host", "X-Forwarded-Host")}
     return None if own else origin
 
 
-def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0):
+def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0, pages=()):
     """A `may_post` check that lets only these Tailscale users post, and only from these devices
     when `devices` is given (device names as Tailscale shows them, for example "laptop").
 
     `ask(ip)` answers like `whois`; it is there for tests and defaults to the `tailscale` CLI.
-    Answers are kept for `ttl_s` seconds.
+    Answers are kept for `ttl_s` seconds. `pages` are the bench's own addresses beside the ones that are
+    known without it, as the browser shows them (for example "https://bench.example.org").
     """
+    pages = {_address(p) for p in pages or ()}
     allowed = {str(x).lower() for x in logins}
     named = {str(x).lower() for x in devices} if devices is not None else None
     cache = {}
@@ -110,7 +137,7 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0):
             return f"{client_ip} is not an address"
         if ip.is_loopback:
             served = headers.get("Tailscale-Headers-Info") or headers.get("X-Forwarded-For")
-            site = _other_site(headers, loopback_only=not served)
+            site = _other_site(headers, direct=not served, pages=pages)
             if site:
                 return f"a page of {site} may not post to this bench"
             if not served:
@@ -126,7 +153,7 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0):
                 _l, device, _t = lookup(chain[-1])
             return judge(login, device, [], chain[-1] if chain else "the caller")
         if any(ip in net for net in TAILNET):
-            site = _other_site(headers, loopback_only=False)
+            site = _other_site(headers, direct=False, pages=pages)
             if site:
                 return f"a page of {site} may not post to this bench"
             login, device, tags = lookup(str(ip))
