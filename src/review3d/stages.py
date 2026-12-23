@@ -33,7 +33,6 @@ import numpy as np
 import trimesh
 
 from base3d import show
-from base3d.mesh import surface_points
 
 PART_COLOUR = (236, 236, 231, 255)
 
@@ -54,18 +53,26 @@ def _scene(parts, colours):
 
 def _frame(mesh):
     """The part's centre, principal axes (longest first, right-handed) and spread along each."""
-    # Points spread over the surface, because the corners crowd where a mesh is finely detailed: a rod
-    # with a fine collar had its long axis across it. A mesh with no area has only its corners.
-    pv = np.asarray(surface_points(mesh, 6000) if mesh.area > 0 else mesh.vertices, float)
-    pc = pv.mean(axis=0)
-    _u, sv, vt = np.linalg.svd(pv - pc, full_matrices=False)
-    ax = vt[:3].copy()
+    # Measured on the surface, each triangle by its area. The corners alone crowd where a mesh is finely
+    # detailed, and a rod with a fine collar had its long axis across it.
+    tri = np.asarray(mesh.triangles, float)
+    area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2.0
+    if not area.sum() > 0:                       # nothing but corners to measure
+        tri, area = np.repeat(np.asarray(mesh.vertices, float)[:, None], 3, axis=1), np.ones(len(mesh.vertices))
+    w = area / area.sum()
+    tri = tri - w @ tri.mean(axis=1)
+    whole = tri.sum(axis=1)
+    cov = (np.einsum("t,tij,tik->jk", w, tri, tri) + np.einsum("t,ti,tj->ij", w, whole, whole)) / 12.0
+    # rounding noise is cleared, or it turns the axes of a part that is as wide as it is deep
+    cov[np.abs(cov) < 1e-9 * np.trace(cov)] = 0.0
+    spread, ax = np.linalg.eigh(cov)
+    spread, ax = np.sqrt(np.maximum(spread[::-1], 0.0)), ax.T[::-1].copy()
     if np.linalg.det(ax) < 0:
         ax[2] = -ax[2]
     return {
         "centre": [round(float(v), 3) for v in mesh.bounds.mean(axis=0)],
         "axes": [[round(float(v), 5) for v in a] for a in ax],
-        "spread": [round(float(v) / max(len(pv), 1) ** 0.5, 3) for v in sv[:3]],
+        "spread": [round(float(v), 3) for v in spread],
     }
 
 

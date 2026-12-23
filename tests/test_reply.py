@@ -311,3 +311,17 @@ def test_a_parts_long_axis_does_not_follow_where_its_corners_crowd():
     collar.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
     frame = stages._frame(trimesh.util.concatenate([rod, collar]))
     assert abs(frame["axes"][0][0]) > 0.99
+
+
+def test_a_plain_parts_axes_are_its_own_edges():
+    turn = trimesh.transformations.rotation_matrix(np.radians(25), [0, 0, 1])
+    for size in ((40, 24, 16), (60, 4, 4), (10, 10, 10)):
+        for at in (np.eye(4), turn):
+            m = trimesh.creation.box(size)
+            m.apply_transform(at)
+            m.apply_translation((6, -3, 8))
+            f = stages._frame(m)
+            along = np.abs(np.asarray(f["axes"]) @ at[:3, :3])
+            if len(set(size)) == 3 or at is not turn:
+                assert np.allclose(along.max(axis=1), 1.0, atol=1e-4), (size, along)
+            assert np.linalg.det(f["axes"]) > 0.999

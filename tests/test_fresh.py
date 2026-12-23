@@ -369,7 +369,7 @@ for i in range(40):
 """
 
 
-@pytest.mark.skipif(fresh.fcntl is None, reason="needs fcntl")
+@pytest.mark.skipif(os.name == "nt", reason="the lock between processes needs fcntl")
 def test_two_processes_never_hold_the_lock_at_once(tmp_path):
     src = str(pathlib.Path(fresh.__file__).parents[1])
     code = _RACER.format(src=src, start=time.time() + 6.0)
