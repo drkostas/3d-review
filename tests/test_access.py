@@ -102,5 +102,14 @@ def test_a_bench_under_its_own_domain_names_its_page():
     assert may("127.0.0.1", {**via, "Origin": "https://bench.example.net"}) is None
 
 
+def test_one_name_written_without_a_list_is_that_name():
+    who = lambda ip: WHO.get(ip, (None, None, []))
+    may = access.tailnet_users("alice@example.com", "laptop", ask=who, pages="https://bench.example.net")
+    via = {**served("alice@example.com", "100.64.0.5"), "Host": "127.0.0.1:8766"}
+    assert may("127.0.0.1", {**via, "Origin": "https://bench.example.net"}) is None
+    assert may("127.0.0.1", {**via, "Origin": "https://b"})
+    assert may("127.0.0.1", {**via, **served("bob@example.com", "100.64.0.7")})
+
+
 def test_an_empty_list_of_devices_lets_none_post():
     assert check([])("100.64.0.5", {})

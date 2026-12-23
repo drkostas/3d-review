@@ -61,6 +61,10 @@ def hold_until(text):
     return when.timestamp()
 
 
+class Stopped(RuntimeError):
+    """Raise it from a repair that ends early on purpose, for a pause. What it left is not a failure."""
+
+
 class Watcher:
     """Rebuild what `stale()` lists, in the background, once the code has gone quiet.
 
@@ -134,20 +138,20 @@ class Watcher:
                 self.state["last"], self.state["error"] = [], None
                 self.state["failing"] = sorted(self._failed)
                 return []
-            why = None
+            why, stopped = None, False
             try:
                 self.repair(sorted(set(late)))
             except Exception as e:                # `run_step` raises when a step fails: a failed repair
-                why = f"{type(e).__name__}: {e}"
+                why, stopped = f"{type(e).__name__}: {e}", isinstance(e, Stopped)
             # ⛔ A REPAIR IS NOT A SUCCESS UNTIL THE NAMES ARE FRESH. Names still behind straight after
             # their repair failed, and are left alone until a source changes, instead of being
             # rebuilt on every pass for as long as the server runs.
             still = {n if isinstance(n, str) else n[0] for n in self.stale()} & set(late)
             for n in set(late) - still:
                 self._failed.pop(n, None)
-            # A hold that began meanwhile may have stopped the repair halfway. What it left behind did not
-            # fail, so it is tried again when the hold ends.
-            for n in () if self.held() else still:
+            # A hold that began meanwhile may have stopped the repair halfway, and it can be over by now.
+            # What the repair left behind did not fail, so it is tried again once nothing holds.
+            for n in () if stopped or self.held() else still:
                 self._failed[n] = newest if newest is not None else time.time()
             self.state["last"] = sorted(set(late) - still)
             self.state["failing"] = sorted(self._failed)

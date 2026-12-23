@@ -59,6 +59,11 @@ def _address(text):
     return str(text or "").strip().lower().split("://")[-1].strip("/")
 
 
+def _listed(names):
+    """The names given, one written as plain text included: read letter by letter it would name nobody."""
+    return [names] if isinstance(names, str) else list(names or ())
+
+
 def _own_name(host):
     """True for a name that no website can point at the bench: this machine's own, a Tailscale address,
     a Tailscale name in full, or a name without a dot (the short Tailscale one)."""
@@ -106,9 +111,9 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0, 
     Answers are kept for `ttl_s` seconds. `pages` are the bench's own addresses beside the ones that are
     known without it, as the browser shows them (for example "https://bench.example.org").
     """
-    pages = {_address(p) for p in pages or ()}
-    allowed = {str(x).lower() for x in logins}
-    named = {str(x).lower() for x in devices} if devices is not None else None
+    pages = {_address(p) for p in _listed(pages)}
+    allowed = {str(x).lower() for x in _listed(logins)}
+    named = {str(x).lower() for x in _listed(devices)} if devices is not None else None
     cache = {}
 
     def lookup(ip):
