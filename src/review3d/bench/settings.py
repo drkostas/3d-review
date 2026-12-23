@@ -8,6 +8,8 @@
     stages_dir = "stages"       # the stage files used to render reply pictures
     post_from = ["alice@example.com"]   # optional: only these Tailscale users may post
     post_devices = ["laptop"]           # optional: and only from these devices
+    post_pages = ["https://bench.example.org"]   # optional: the bench's address, when it is not this
+                                        # machine's or a Tailscale one (see `access`)
     tailscale = "tailscale"             # the Tailscale command, for `tailscale whois`
 
 Relative paths are resolved against the folder that holds the TOML file. A missing file gives the
@@ -21,7 +23,7 @@ except ImportError:  # Python 3.10
     import tomli as tomllib
 
 DEFAULTS = {"port": 8766, "host": "", "model_dirs": ["."], "subs_dir": "submissions",
-            "stages_dir": "stages", "post_from": None, "post_devices": None,
+            "stages_dir": "stages", "post_from": None, "post_devices": None, "post_pages": None,
             "tailscale": "tailscale"}
 
 
@@ -38,8 +40,13 @@ def load(path):
 
 
 def may_post(cfg):
-    """The post check the settings ask for, or None when they name no `post_from`."""
-    if not cfg.get("post_from"):
+    """The post check the settings ask for, or None when they have neither `post_from` nor
+    `post_devices`. An empty list is an answer too: it names nobody, so only this machine may post."""
+    if cfg.get("post_from") is None:
+        if cfg.get("post_devices") is not None:
+            raise ValueError("post_devices needs post_from beside it: name the users who may post "
+                             "from those devices")
         return None
     from review3d.bench.access import tailnet_users
-    return tailnet_users(cfg["post_from"], cfg.get("post_devices"), cli=cfg.get("tailscale") or "tailscale")
+    return tailnet_users(cfg["post_from"], cfg.get("post_devices"), cli=cfg.get("tailscale") or "tailscale",
+                         pages=cfg.get("post_pages") or ())

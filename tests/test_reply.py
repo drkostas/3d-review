@@ -288,3 +288,73 @@ def test_say_passes_the_picture_options_through(tmp_path):
     assert silhouette(block(), eye, at, 16, 800, 480).sum() > 3 * silhouette(block(), eye, at, 32, 800, 480).sum()
     model = lambda img: (np.abs(img.astype(int) - BG).max(axis=-1) > 12).sum()
     assert model(close) > 3 * model(wide)
+
+
+def test_a_reply_without_the_circle_does_not_show_it_as_removed_material(tmp_path):
+    stages.write_stages({"assembled": {"block": trimesh.creation.box((40, 24, 16))}}, tmp_path)
+    subs = tmp_path / "submissions"
+    d = submission(subs, width=900, height=600, eye=(60, -120, 40), at=(0, 0, 0))
+    d["mark"] = {"part": "block", "at": [-19, -12, -7], "r_mm": 6.0}       # at a corner, half of it over nothing
+    (subs / "s1.json").write_text(json.dumps(d))
+    thread.configure(subs, tmp_path / "stages")
+    thread.render_reply("s1", name="s1-before.png", shadow_picture=False)  # the page's picture, circle and all
+    for mark in (True, False):
+        shown = thread.read_png(subs / thread.render_reply("s1", name="a.png", mark=mark))
+        plain = thread.read_png(subs / thread.render_reply("s1", name="b.png", mark=mark, shadow_picture=False))
+        assert (shown == plain).all(), mark
+
+
+def test_a_reply_without_the_circle_leaves_no_gap_in_what_was_removed(tmp_path):
+    base, post = trimesh.creation.box((40, 24, 16)), trimesh.creation.box((10, 10, 14))
+    post.apply_translation((0, 0, 15))
+    stages.write_stages({"assembled": {"block": base, "post": post}}, tmp_path)
+    subs = tmp_path / "submissions"
+    d = submission(subs, width=900, height=600, eye=(60, -120, 40), at=(0, 0, 0))
+    thread.configure(subs, tmp_path / "stages")
+    shots = {}
+    for circled in (False, True):
+        stages.write_stages({"assembled": {"block": base, "post": post}}, tmp_path)
+        d["mark"] = {"part": "post", "at": [0, -5, 15], "r_mm": 5.0} if circled else None
+        (subs / "s1.json").write_text(json.dumps(d))
+        thread.render_reply("s1", name="s1-before.png", shadow_picture=False)
+        stages.write_stages({"assembled": {"block": base}}, tmp_path)              # the post is taken away
+        shots[circled] = thread.read_png(subs / thread.render_reply("s1", name="a.png", mark=False)).astype(int)
+    orange = lambda img: (img[..., 0] - img[..., 2] > 40)
+    clean, circled = orange(shots[False]), orange(shots[True])
+    assert clean.sum() > 2000
+    assert (clean ^ circled).sum() < 0.03 * clean.sum()
+
+
+def test_a_parts_long_axis_does_not_follow_where_its_corners_crowd():
+    rod = trimesh.creation.box((60, 4, 4))
+    collar = trimesh.creation.annulus(r_min=2.5, r_max=9.0, height=2.0, sections=256)
+    collar = collar.subdivide().subdivide()
+    collar.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    frame = stages._frame(trimesh.util.concatenate([rod, collar]))
+    assert abs(frame["axes"][0][0]) > 0.99
+
+
+def test_a_turned_part_keeps_the_direction_of_its_axes():
+    knob = trimesh.creation.cylinder(4, 14)
+    knob.apply_translation((12, 5, 14))
+    part = trimesh.util.concatenate([trimesh.creation.box((40, 24, 16)), knob])
+    home, rng = np.asarray(stages._frame(part)["axes"]), np.random.default_rng(1)
+    for _ in range(40):
+        turn = trimesh.transformations.random_rotation_matrix(rng.random(3))
+        m = part.copy()
+        m.apply_transform(turn)
+        assert np.allclose(stages._frame(m)["axes"], home @ turn[:3, :3].T, atol=1e-3)
+
+
+def test_a_plain_parts_axes_are_its_own_edges():
+    turn = trimesh.transformations.rotation_matrix(np.radians(25), [0, 0, 1])
+    for size in ((40, 24, 16), (60, 4, 4), (10, 10, 10)):
+        for at in (np.eye(4), turn):
+            m = trimesh.creation.box(size)
+            m.apply_transform(at)
+            m.apply_translation((6, -3, 8))
+            f = stages._frame(m)
+            along = np.abs(np.asarray(f["axes"]) @ at[:3, :3])
+            if len(set(size)) == 3 or at is not turn:
+                assert np.allclose(along.max(axis=1), 1.0, atol=1e-4), (size, along)
+            assert np.linalg.det(f["axes"]) > 0.999

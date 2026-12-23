@@ -512,8 +512,9 @@ def render_reply(sub_id, name=None, shadow=None, highlight=None, size=None, stag
         m = trimesh.Trimesh(np.asarray(g.vertices, float), np.asarray(g.faces), process=False)
         pieces.append(m)
         colours.append(np.tile(GHOST, (len(m.faces), 1)))
-    mk = d.get("mark") if mark else None
-    if mk and mk.get("at"):
+    mk = d.get("mark") or {}
+    circle = []
+    if mk.get("at"):
         # The page stands the circle and its dot off the surface by 0.7 of the dot's radius, so
         # the same is done here, toward the camera.
         r = float(mk.get("r_mm") or 3.0)
@@ -524,7 +525,8 @@ def render_reply(sub_id, name=None, shadow=None, highlight=None, size=None, stag
         centre = mark_at + to_eye * dot * 0.7
         ball = trimesh.creation.icosphere(subdivisions=2, radius=dot)
         ball.apply_translation(centre)
-        for m in (_disc(centre, r, to_eye), ball):
+        circle = [_disc(centre, r, to_eye), ball]
+        for m in circle if mark else ():
             pieces.append(m)
             colours.append(np.tile(GHOST, (len(m.faces), 1)))
 
@@ -554,8 +556,24 @@ def render_reply(sub_id, name=None, shadow=None, highlight=None, size=None, stag
                                  f"picture shadow.") from e
             # A before picture of another aspect cannot be laid over the reply, so it is not used.
             if before is not None:
-                arr = picture_shadow(_resize(before, int(width), int(height)), arr,
-                                     after_mask=~empty)
+                covered = ~empty
+                before = _resize(before, int(width), int(height))
+                if circle and not mark:
+                    # The page drew the circle into this before picture, over the model and past it.
+                    # Its pixels take what the picture shows beside them, so it is not read as removed
+                    # material past the model, and leaves no gap in what was removed.
+                    from scipy import ndimage
+                    alone = trimesh.util.concatenate(circle)
+                    seen = np.asarray(show.render(alone, eye=eye, target=at, size=(int(width), int(height)),
+                                                  fov=fov, face_colors=np.ones((len(alone.faces), 3)),
+                                                  bg=(0.0, 0.0, 0.0)))[..., :3].any(axis=2)
+                    seen = ndimage.binary_dilation(seen, iterations=3)
+                    if not seen.all():
+                        beside = ndimage.distance_transform_edt(seen, return_distances=False,
+                                                                return_indices=True)
+                        before = before[beside[0], beside[1]]
+                arr = picture_shadow(before, arr,
+                                     after_mask=covered)
     n = name or f"{sub_id}-reply-{len([e for e in d['thread'] if e.get('shot')]) + 1}.png"
     out = SUBS / n
     show.save_png(arr, out)

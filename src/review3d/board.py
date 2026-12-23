@@ -149,7 +149,9 @@ def _is_missing(value) -> bool:
     if value is None:
         return True
     try:
-        return bool(np.all(np.isnan(np.asarray(value, dtype=float))))
+        a = np.asarray(value, dtype=float)
+        # one missing number is enough: a bar that takes the largest of several can pass over it
+        return a.size == 0 or bool(np.isnan(a).any())
     except (TypeError, ValueError):
         return False
 

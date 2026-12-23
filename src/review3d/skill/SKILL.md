@@ -193,7 +193,8 @@ late = ledger.after_seam("lid", "_hold_locks")           # every touch after the
   resets the ledger on each call, so call the pipeline through the module.
 - Moves are exact only while vertex order survives. A part whose vertex count changed reads
   "rebuilt", which says nothing about whether the turn survived. Check such a part with a signed
-  property of its own (which way a marked face points).
+  property of its own (which way a marked face points). A part with the same vertices in another shape
+  (a pulled corner, a mirror image, a stretch) reads "reshaped", and `off_mm` says by how much.
 - "Nobody watched" outranks "nothing happened". An unwrapped step or a missing ledger is red.
 
 ## The board and fault proofs

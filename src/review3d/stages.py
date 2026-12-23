@@ -53,16 +53,36 @@ def _scene(parts, colours):
 
 def _frame(mesh):
     """The part's centre, principal axes (longest first, right-handed) and spread along each."""
-    pv = np.asarray(mesh.vertices, float)
-    pc = pv.mean(axis=0)
-    _u, sv, vt = np.linalg.svd(pv - pc, full_matrices=False)
-    ax = vt[:3].copy()
+    # Measured on the surface, each triangle by its area. The corners alone crowd where a mesh is finely
+    # detailed, and a rod with a fine collar had its long axis across it.
+    tri = np.asarray(mesh.triangles, float)
+    area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2.0
+    if not area.sum() > 0:                       # nothing but corners to measure
+        tri, area = np.repeat(np.asarray(mesh.vertices, float)[:, None], 3, axis=1), np.ones(len(mesh.vertices))
+    w = area / area.sum()
+    tri = tri - w @ tri.mean(axis=1)
+    whole = tri.sum(axis=1)
+    cov = (np.einsum("t,tij,tik->jk", w, tri, tri) + np.einsum("t,ti,tj->ij", w, whole, whole)) / 12.0
+    # rounding noise is cleared, or it turns the axes of a part that is as wide as it is deep
+    cov[np.abs(cov) < 1e-9 * np.trace(cov)] = 0.0
+    spread, ax = np.linalg.eigh(cov)
+    spread, ax = np.sqrt(np.maximum(spread[::-1], 0.0)), ax.T[::-1].copy()
+    # An axis has no direction of its own, and the page says "-its long axis". Each one points to the
+    # side where the part reaches further out, so it turns with the part. On a part that is the same
+    # on both sides it points along the world axis it is nearest to.
+    for k in range(2):
+        a, b, c = (tri @ ax[k]).T
+        lean = float(w @ (a**3 + b**3 + c**3 + (a + b) * (b + c) * (c + a) - a * b * c)) / 10.0
+        if abs(lean) <= 1e-3 * max(spread[k], 1e-9) ** 3:
+            lean = ax[k][np.argmax(np.abs(ax[k]) > np.abs(ax[k]).max() - 1e-6)]
+        if lean < 0:
+            ax[k] = -ax[k]
     if np.linalg.det(ax) < 0:
         ax[2] = -ax[2]
     return {
         "centre": [round(float(v), 3) for v in mesh.bounds.mean(axis=0)],
         "axes": [[round(float(v), 5) for v in a] for a in ax],
-        "spread": [round(float(v) / max(len(pv), 1) ** 0.5, 3) for v in sv[:3]],
+        "spread": [round(float(v), 3) for v in spread],
     }
 
 

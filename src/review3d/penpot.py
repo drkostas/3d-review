@@ -710,26 +710,59 @@ def _rings_from_object(obj: dict, objects: Mapping[str, dict]) -> list[list[Poin
 
 # --------------------------------------------------------------------------- cuts
 
+def _times_round(ring, spot) -> int:
+    """How many times the closed line `ring` goes round `spot`, counted with its direction."""
+    n = 0
+    for (x0, y0), (x1, y1) in zip(ring, [*ring[1:], ring[0]]):
+        if (y0 > spot.y) != (y1 > spot.y) and x0 + (spot.y - y0) * (x1 - x0) / (y1 - y0) > spot.x:
+            n += 1 if y1 > y0 else -1
+    return n
+
+
+def _flat(geom):
+    """The single shapes in a shapely geometry, however deep they are nested."""
+    parts = getattr(geom, "geoms", None)
+    return [geom] if parts is None else [g for p in parts for g in _flat(p)]
+
+
 def apply_cuts(outlines: Mapping[str, Any], prefix: str = CUT_PREFIX,
                min_area: float = MIN_PIECE_MM2) -> dict[str, dict]:
     """Subtract every outline named ``prefix...`` from the others and split what is left.
 
     Each surviving island becomes its own outline. When a part is split into more
     than one piece the pieces are named ``<name>_1``, ``<name>_2`` and so on,
-    from the highest piece to the lowest. Pieces smaller than ``min_area``
+    from the highest piece to the lowest. A number that another outline already carries is passed
+    over, so with a part of its own called ``<name>_2`` the pieces are ``<name>_1`` and
+    ``<name>_3``. An outline that crosses itself keeps every part it encloses. Pieces smaller than ``min_area``
     mm2 are discarded. Needs ``shapely``.
     """
     try:
-        from shapely.geometry import Polygon
-        from shapely.ops import unary_union
+        from shapely.geometry import LinearRing, Polygon
+        from shapely.ops import polygonize, unary_union
     except ImportError as err:            # pragma: no cover - depends on the environment
         raise ImportError("apply_cuts needs the 'shapely' package") from err
 
     norm = {name: normalise(o) for name, o in outlines.items()}
-    blades = [Polygon(o["outer"], o["holes"]) for n, o in norm.items()
-              if n.lower().startswith(prefix)]
+
+    def solid(ring):
+        """What a ring encloses, all of it when the ring crosses itself (a bow tie, a star in one line).
+
+        A drawing program fills every place the line goes round, however often, so the middle of a star
+        is filled too. A gap the line only passes on its way stays open."""
+        p = Polygon(ring)
+        if p.is_valid:
+            return p
+        places = polygonize(unary_union(LinearRing(ring)))
+        return unary_union([g for g in places if _times_round(ring, g.representative_point())])
+
+    def shape(o):
+        p = Polygon(o["outer"], o["holes"])
+        if p.is_valid:
+            return p
+        return solid(o["outer"]).difference(unary_union([solid(h) for h in o["holes"]]))
+
+    blades = [shape(o) for n, o in norm.items() if n.lower().startswith(prefix)]
     stock = {n: o for n, o in norm.items() if not n.lower().startswith(prefix)}
-    blades = [b if b.is_valid else b.buffer(0) for b in blades]
     blades = [b for b in blades if not b.is_empty]
     if not blades:
         return stock
@@ -737,14 +770,17 @@ def apply_cuts(outlines: Mapping[str, Any], prefix: str = CUT_PREFIX,
 
     out: dict[str, dict] = {}
     for name, o in stock.items():
-        geom = Polygon(o["outer"], o["holes"])
-        if not geom.is_valid:
-            geom = geom.buffer(0)
-        cut = geom.difference(blade)
-        pieces = [g for g in getattr(cut, "geoms", [cut]) if g.area >= min_area]
+        cut = shape(o).difference(blade)
+        pieces = [g for g in _flat(cut) if g.geom_type == "Polygon" and g.area >= min_area]
         pieces.sort(key=lambda g: -g.bounds[3])
-        for i, g in enumerate(pieces, 1):
-            label = name if len(pieces) == 1 else f"{name}_{i}"
+        i = 0
+        for g in pieces:
+            label = name
+            if len(pieces) > 1:
+                i += 1
+                while f"{name}_{i}" in stock or f"{name}_{i}" in out:
+                    i += 1
+                label = f"{name}_{i}"
             out[label] = {"outer": [(float(x), float(y)) for x, y in g.exterior.coords[:-1]],
                           "holes": [[(float(x), float(y)) for x, y in r.coords[:-1]]
                                     for r in g.interiors]}

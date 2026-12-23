@@ -1,6 +1,7 @@
 import os
 import pathlib
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -312,3 +313,126 @@ def test_a_signal_while_the_server_exits_by_itself_prints_no_traceback():
     assert p.returncode == 0, err
     assert "Traceback" not in err and "SystemExit" not in err, err
     assert _gone(step)
+
+
+@pytest.mark.parametrize("line, changed", [
+    ("import os, helper", "helper.py"),
+    ("import os; import helper", "helper.py"),
+    ("try: import helper\nexcept ImportError: pass", "helper.py"),
+    ("from sub.part import x", "sub/part.py"),
+    ("import sub.part", "sub/part.py"),
+    ("from mylib import (\n    core,  # the first\n    shapes,\n)", "../lib/mylib/shapes.py"),
+    ("from mylib import core, \\\n    shapes", "../lib/mylib/shapes.py"),
+    ("import json, mylib.core", "../lib/mylib/core.py"),
+])
+def test_every_way_of_writing_an_import_is_followed(tmp_path, line, changed):
+    proj, pkgs = _project(tmp_path)
+    (proj / "sub").mkdir()
+    (proj / "sub" / "__init__.py").write_text("")
+    (proj / "sub" / "part.py").write_text("x = 1\n")
+    (proj / "build.py").write_text(line + "\n")
+    before = fresh.fingerprint(fresh.import_closure("build", proj, pkgs))
+    (proj / changed).write_text("radius = x = 7\n")
+    assert fresh.fingerprint(fresh.import_closure("build", proj, pkgs)) != before
+
+
+def test_a_builder_with_no_file_is_refused_and_not_current_for_ever(tmp_path):
+    proj, pkgs = _project(tmp_path)
+    with pytest.raises(FileNotFoundError, match="biuld"):
+        fresh.import_closure("biuld", proj, pkgs)
+
+
+def test_a_half_written_file_still_dates_the_picture(tmp_path):
+    proj, pkgs = _project(tmp_path)
+    (proj / "helper.py").write_text("x = (1,\n")
+    broken = fresh.import_closure("build", proj, pkgs)
+    assert "helper.py" in {f.name for f in broken}
+    before = fresh.fingerprint(broken)
+    (proj / "helper.py").write_text("x = (1,)\n")
+    assert fresh.fingerprint(fresh.import_closure("build", proj, pkgs)) != before
+
+
+def test_what_a_hold_stopped_is_tried_again_and_not_called_failed(tmp_path):
+    behind, hold, runs = {"front", "back"}, tmp_path / ".hold", []
+
+    def repair(names):
+        runs.append(names)
+        behind.discard("front")
+        if len(runs) == 1:
+            hold.write_text("")
+            raise RuntimeError("stopped: held")
+        behind.discard("back")
+
+    w = watch.Watcher(stale=lambda: sorted(behind), repair=repair, sources=lambda: [], quiet_s=0,
+                      hold=hold, hold_s=3600)
+    w.pass_once()
+    assert w.status()["failing"] == [] and w.status()["last_rebuilt"] == ["front"]
+    w.pass_once()
+    assert len(runs) == 1                        # held
+    hold.unlink()
+    w.pass_once()
+    assert runs == [["back", "front"], ["back"]] and w.status()["up_to_date"]
+
+
+def test_the_imports_of_a_file_this_python_cannot_parse_are_followed(tmp_path):
+    proj, pkgs = _project(tmp_path)
+    for n in ("one", "two", "three", "four", "five"):
+        (proj / f"{n}.py").write_text("")
+    (proj / "build.py").write_text(
+        "import json, one as o\ndef make(x) -> !! newer syntax:\n    import helper; import two\n"
+        "    from three import (a,  # why, so\n        b)\ntry: from mylib . shapes import ball\nexcept: pass\n"
+        "from mylib.shapes import ball\nfrom . import four\n# import five\n")
+    names = {f.name for f in fresh.import_closure("build", proj, pkgs)}
+    assert names == {"build.py", "one.py", "helper.py", "two.py", "three.py", "four.py",
+                     "shapes.py", "core.py", "__init__.py"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the lock between processes needs fcntl")
+def test_a_lock_is_not_removed_while_another_reads_it(tmp_path):
+    path, held, end = tmp_path / ".lock", threading.Event(), threading.Event()
+
+    def holder():
+        with fresh.lock(path) as mine:
+            assert mine
+            held.set()
+            end.wait(20)
+
+    t = threading.Thread(target=holder)
+    t.start()
+    assert held.wait(20)
+    with fresh._only_reader(path) as f:          # another process looks who holds it, while the holder ends
+        end.set()
+        t.join(0.5)
+        assert t.is_alive() and path.exists()
+        assert fresh._pid_in(f) == os.getpid()
+    t.join(20)
+    assert not t.is_alive() and not path.exists()
+
+
+_RACER = """
+import os, sys, time
+sys.path.insert(0, {src!r})
+from review3d import fresh
+path, log = sys.argv[1:]
+for i in range(40):
+    at = {start} + i * 0.05
+    time.sleep(max(0.0, at - time.time()))
+    with fresh.lock(path) as held:
+        if held:
+            with open(log, "a") as f:
+                f.write("in\\n"); f.flush()
+                time.sleep(0.004)
+                f.write("out\\n")
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the lock between processes needs fcntl")
+def test_two_processes_never_hold_the_lock_at_once(tmp_path):
+    src = str(pathlib.Path(fresh.__file__).parents[1])
+    code = _RACER.format(src=src, start=time.time() + 6.0)
+    path, log = tmp_path / ".lock", tmp_path / "log"
+    racers = [subprocess.Popen([sys.executable, "-c", code, str(path), str(log)]) for _ in range(3)]
+    assert [p.wait(timeout=120) for p in racers] == [0, 0, 0]
+    lines = log.read_text().split()
+    assert lines and lines == ["in", "out"] * (len(lines) // 2)
+    assert not path.exists()
