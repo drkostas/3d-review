@@ -145,7 +145,9 @@ class Watcher:
             still = {n if isinstance(n, str) else n[0] for n in self.stale()} & set(late)
             for n in set(late) - still:
                 self._failed.pop(n, None)
-            for n in still:
+            # A hold that began meanwhile may have stopped the repair halfway. What it left behind did not
+            # fail, so it is tried again when the hold ends.
+            for n in () if self.held() else still:
                 self._failed[n] = newest if newest is not None else time.time()
             self.state["last"] = sorted(set(late) - still)
             self.state["failing"] = sorted(self._failed)

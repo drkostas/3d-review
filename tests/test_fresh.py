@@ -352,6 +352,28 @@ def test_a_half_written_file_still_dates_the_picture(tmp_path):
     assert fresh.fingerprint(fresh.import_closure("build", proj, pkgs)) != before
 
 
+def test_what_a_hold_stopped_is_tried_again_and_not_called_failed(tmp_path):
+    behind, hold, runs = {"front", "back"}, tmp_path / ".hold", []
+
+    def repair(names):
+        runs.append(names)
+        behind.discard("front")
+        if len(runs) == 1:
+            hold.write_text("")
+            raise RuntimeError("stopped: held")
+        behind.discard("back")
+
+    w = watch.Watcher(stale=lambda: sorted(behind), repair=repair, sources=lambda: [], quiet_s=0,
+                      hold=hold, hold_s=3600)
+    w.pass_once()
+    assert w.status()["failing"] == [] and w.status()["last_rebuilt"] == ["front"]
+    w.pass_once()
+    assert len(runs) == 1                        # held
+    hold.unlink()
+    w.pass_once()
+    assert runs == [["back", "front"], ["back"]] and w.status()["up_to_date"]
+
+
 def test_the_imports_of_a_file_this_python_cannot_parse_are_followed(tmp_path):
     proj, pkgs = _project(tmp_path)
     for n in ("one", "two", "three", "four", "five"):
