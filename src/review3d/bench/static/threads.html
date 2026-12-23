@@ -115,7 +115,9 @@ function numbers(d) {
   if (c) {
     if (c.move_len_mm > 0.0005) out.push('moved ' + c.move_len_mm.toFixed(2) + ' mm [' + c.move_mm.join(', ') + ']');
     if (c.turn_deg > 0.005) out.push('turned ' + c.turn_deg.toFixed(1) + '° about ' + (c.turn_axis_named || '') + ' [' + c.turn_axis.join(', ') + ']');
-    if (Math.abs((c.scale ?? 1) - 1) > 0.0005) out.push('size ×' + c.scale);
+    const s = c.scale_xyz;
+    if (s && Math.max(...s) - Math.min(...s) > 0.0005) out.push('size ×[' + s.join(', ') + '] along ' + (c.scale_axes || []).map(a => '[' + a.join(', ') + ']').join(', '));
+    else if (Math.abs((c.scale ?? 1) - 1) > 0.0005) out.push('size ×' + c.scale);
     if (c.space) out.push('in ' + c.space + ' space');
   }
   if (d.camera && d.camera.eye) out.push('camera eye [' + d.camera.eye.join(', ') + '] looking at [' + d.camera.at.join(', ') + ']');
@@ -129,7 +131,12 @@ async function open(id) {
     r.setAttribute('aria-current', String(r.dataset.id === id));
   const el = document.getElementById('detail');
   el.innerHTML = '<div class="empty">opening…</div>';
-  const d = await (await fetch('/api/thread/' + id, {cache:'no-store'})).json();
+  let d;
+  try { d = await (await fetch('/api/thread/' + id, {cache:'no-store'})).json(); }
+  catch (e) { d = {error: 'could not open this one: ' + e.message}; }
+  /* Another comment was opened while this one was loading. Drawing this one now would send the
+     reply written under it to the other. */
+  if (id !== openId) return;
   if (d.error) { el.innerHTML = '<div class="empty">' + esc(d.error) + '</div>'; return; }
 
   let h = '<h2>' + esc(d.part || '?') + ': ' + (d.kind === 'mark' ? 'a spot you circled' : 'a change you made') + '</h2>';
@@ -167,16 +174,17 @@ document.getElementById('zoom').onclick = () => { document.getElementById('zoom'
 
 async function send() {
   const t = document.getElementById('say').value.trim();
-  if (!t || !openId) return;
+  const id = openId;
+  if (!t || !id) return;
   const b = document.getElementById('send'), m = document.getElementById('msg');
   b.disabled = true; m.textContent = 'sending…';
   try {
     const r = await fetch('/api/comment', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({id: openId, text: t})});
+      body: JSON.stringify({id, text: t})});
     const j = await r.json();
     if (j.error) throw new Error(j.error);
     m.textContent = 'sent';
-    await open(openId);
+    if (id === openId) await open(id);
     loadList(true);
   } catch (e) { m.textContent = 'could not send: ' + e.message; b.disabled = false; }
 }

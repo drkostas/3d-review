@@ -189,11 +189,11 @@ scene.add(gizmoArt);
 /* The starting viewpoint. A stage in stages.json may carry `faces`, a unit vector for the direction
    the model faces, so the camera opens in front of it. Without it a fixed direction is used. */
 let META = null;
+/* Read again for every stage that is opened, because the stages can be rebuilt while the page is
+   open. An older copy would turn a part about the place its joint used to be. */
 async function meta() {
-  if (META) return META;
-  try { META = await (await fetch('stages.json', {cache:'no-store'})).json(); }
-  catch (e) { META = {}; }
-  return META;
+  try { return await (await fetch('stages.json', {cache:'no-store'})).json(); }
+  catch (e) { return {}; }
 }
 function eyeFor(m, which) {
   const f = m && m.faces;
@@ -209,7 +209,9 @@ function eyeFor(m, which) {
 const loader = new GLTFLoader();
 const picks = [];                 // the solid parts, what the raycaster hits
 let ghost = null, ghostOf = null, ghostHome = null, stage = 'assembled', fitBox = null;
-let mode = 'rotate', snap = true, radius = 200, pendingMark = null;
+let mode = 'rotate', snap = true, radius = 200, pendingMark = null, lastHit = null, loads = 0;
+
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function say(msg, ms) {
   const el = document.getElementById('status');
@@ -224,10 +226,18 @@ function applyExplode() {
   wrap.hidden = !on;
   const ex = on ? +document.getElementById('ex').value / 100 : 1;
   document.getElementById('ex-v').textContent = Math.round(ex * 100) + '%';
+  const marked = pendingMark && lastHit ? lastHit.object : null;
+  const from = marked && marked.position.clone();
   for (const m of root.children) {
     const off = offs[m.userData.partName];
     if (on && off) { const k = -(1 - ex); m.position.set(off[0] * k, off[1] * k, off[2] * k); }
     else m.position.set(0, 0, 0);
+  }
+  /* A marked spot is on the part, so it goes where the part goes. Left behind, it would be sent as
+     a place in the air. */
+  if (marked) {
+    const by = marked.position.clone().sub(from);
+    if (by.lengthSq() > 0) { lastHit.point.add(by); placeMark(lastHit); }
   }
   /* a ghost picked before the slider moved would stay where its part used to be */
   if (ghost && ghostOf) { const src = ghostOf; dropGhost(); makeGhost(src); }
@@ -235,11 +245,16 @@ function applyExplode() {
 
 async function loadStage(which) {
   say('loading ' + which + '…');
-  dropGhost(); marks.clear();
+  /* A mark belongs to the stage it was made on. */
+  pendingMark = null; lastHit = null; marks.clear(); dropGhost();
+  const load = ++loads;
   while (root.children.length) root.remove(root.children[0]);
   picks.length = 0;
   const M = await meta();
   const g = await loader.loadAsync('stages/' + which + '.glb');
+  /* Another stage was chosen while this one was loading. That one draws, this one does not. */
+  if (load !== loads) return;
+  META = M;
   g.scene.updateMatrixWorld(true);
   const box = new THREE.Box3();
   g.scene.traverse(o => {
@@ -249,7 +264,9 @@ async function loadStage(which) {
     m.geometry.applyMatrix4(o.matrixWorld);          // bake, so every part shares world space
     m.position.set(0,0,0); m.quaternion.identity(); m.scale.set(1,1,1);
     m.geometry.computeBoundingBox();
-    m.userData.partName = o.name || 'piece';
+    /* The loader changes `name` to suit its own animation paths ("left arm" becomes "left_arm" and
+       "arm.1" becomes "arm1") and keeps the name in the file in userData. */
+    m.userData.partName = o.userData.name || o.name || 'piece';
     m.material = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.62, metalness:.02});
     root.add(m);
     /* Meshes named `no` followed by digits are number labels, and a mesh named `base` is a stand.
@@ -318,7 +335,7 @@ function makeGhost(src) {
     depthWrite: false,
   }));
   m.quaternion.copy(ghostHomeQ.clone().invert());
-  m.position.copy(centre).multiplyScalar(-1).applyQuaternion(ghostHomeQ.clone().invert());
+  m.position.copy(src.position).sub(centre).applyQuaternion(ghostHomeQ.clone().invert());
   grp.add(m);
   const edge = new THREE.LineSegments(
     new THREE.EdgesGeometry(src.geometry, 28),
@@ -343,7 +360,7 @@ function makeGhost(src) {
   gizmoArt.visible = (mode !== 'mark');
   setMode(mode);
   document.getElementById('who').innerHTML =
-    'Moving the ghost of <b class="part">' + src.userData.partName + '</b>';
+    'Moving the ghost of <b class="part">' + esc(src.userData.partName) + '</b>';
   showDelta();
 }
 
@@ -376,13 +393,33 @@ function change() {
     turn_axis: [ax.x, ax.y, ax.z].map(v => +v.toFixed(4)),
     turn_axis_named: axisName(ax),
     space: gizmo.space,
-    scale: +ghost.scale.x.toFixed(4),
+    /* A size can be changed along one axis only. `scale_xyz` holds one factor for each of
+       `scale_axes`, the ghost's own axes before it was turned. `scale` is the factor furthest from
+       1, so a reader that knows only `scale` still sees that the size changed. */
+    scale: +ghost.scale.toArray().reduce((a, b) => Math.abs(b - 1) > Math.abs(a - 1) ? b : a).toFixed(4),
+    scale_xyz: ghost.scale.toArray().map(v => +v.toFixed(4)),
+    scale_axes: [[1,0,0], [0,1,0], [0,0,1]].map(v =>
+      new THREE.Vector3(...v).applyQuaternion(ghostHomeQ).toArray().map(x => +x.toFixed(4))),
     /* Where the part was and where the ghost is, not only how far it went. The build may change
        after the submission, and the two centres let the move be read as a place rather than as an
        offset against an older build. */
     centre_before: ghostOf ? boxCentre(ghostOf) : null,
     centre_after: boxCentre(ghostMain || ghost),
   };
+}
+
+/* A ghost that was picked up and put down untouched is not a change. */
+function changed(c) {
+  return !!c && (c.move_len_mm > 0.0005 || c.turn_deg > 0.005 || Math.abs(c.scale - 1) > 0.0005);
+}
+
+function sizeText(c) {
+  const s = c.scale_xyz;
+  if (Math.max(...s) - Math.min(...s) <= 0.0005) return 'size ×' + c.scale.toFixed(3);
+  const names = ghostOf && partFrame(ghostOf.userData.partName)
+    ? ['its long axis', 'its middle axis', 'its short axis'] : ['x', 'y', 'z'];
+  return s.map((v, i) => Math.abs(v - 1) > 0.0005 ? 'size ×' + v.toFixed(3) + ' along ' + names[i] : '')
+    .filter(Boolean).join('\n');
 }
 
 function boxCentre(o) {
@@ -423,7 +460,7 @@ function showDelta() {
       c.move_mm.map(v => v.toFixed(2)).join(', ') + ']');
     if (c.turn_deg > 0.005) bits.push('turned ' + c.turn_deg.toFixed(1) + '°  about ' +
       c.turn_axis_named + '  [' + c.turn_axis.map(v => v.toFixed(2)).join(', ') + ']');
-    if (Math.abs(c.scale - 1) > 0.0005) bits.push('size ×' + c.scale.toFixed(3));
+    if (Math.abs(c.scale - 1) > 0.0005) bits.push(sizeText(c));
   }
   if (pendingMark) bits.push('a spot marked on ' + pendingMark.part +
     '  at [' + pendingMark.at.join(', ') + ']');
@@ -451,7 +488,6 @@ function applySnap() {
 
 /* A mark is a point on the part, not a circle on a picture. Anchored in 3D it stays in place when
    the model is turned, and it records which part and where on it. */
-let lastHit = null;
 function placeMark(hit) {
   marks.clear();
   lastHit = hit;
@@ -479,7 +515,7 @@ function placeMark(hit) {
     r_mm: +r.toFixed(3),
   };
   document.getElementById('who').innerHTML =
-    'Marked a spot on <b class="part">' + pendingMark.part + '</b>';
+    'Marked a spot on <b class="part">' + esc(pendingMark.part) + '</b>';
   showDelta();
 }
 
@@ -524,7 +560,7 @@ async function listSent() {
       const row = document.createElement('div');
       row.className = 's' + (s.published ? ' done' : '');
       const t = (s.at || '').slice(11, 16);
-      row.innerHTML = '<b>' + t + ' ' + (s.part || '?') + '</b><span></span>';
+      row.innerHTML = '<b>' + t + ' ' + esc(s.part || '?') + '</b><span></span>';
       row.lastChild.textContent = s.said || ('(' + (s.kind || 'change') + ', no words)');
       el.appendChild(row);
     }
@@ -533,25 +569,29 @@ async function listSent() {
 
 async function submit() {
   const said = document.getElementById('say').value.trim();
-  const c = change();
+  const now = change(), c = changed(now) ? now : null;
   if (!c && !pendingMark) return;
   document.getElementById('send').disabled = true;
   say('sending…');
   /* Two pictures from the same camera. BEFORE hides the ghost and shows the part where it was
      built. AFTER hides the original and shows the ghost in its place. Flipping between them shows
-     only what changed. The live view keeps showing both at once. */
+     only what changed, so a part the picked one carries is hidden with it. A mark with no change
+     shows the part as built in both. The live view keeps showing both at once. */
   const gv = gizmoArt.visible;
   gizmoArt.visible = false;
   if (ghost) ghost.visible = false;
   const before = shot();
-  if (ghost) { ghost.visible = true; if (ghostOf) ghostOf.visible = false; }
+  const solid = c ? [ghostOf, ...carriedBy(ghostOf.userData.partName)] : [];
+  if (c) ghost.visible = true;
+  for (const o of solid) o.visible = false;
   const after = shot();
-  if (ghostOf) ghostOf.visible = true;
+  for (const o of solid) o.visible = true;
+  if (ghost) ghost.visible = true;
   gizmoArt.visible = gv;
 
   const body = {
-    kind: pendingMark && !c ? 'mark' : 'move',
-    stage, part: (ghostOf && ghostOf.userData.partName) || (pendingMark && pendingMark.part) || null,
+    kind: c ? 'move' : 'mark',
+    stage, part: c ? ghostOf.userData.partName : pendingMark.part,
     said, change: c, mark: pendingMark,
     /* Everything needed to rebuild the view: the stage, the camera, the circle, how far apart the
        parts were, the lens, the frame size and the gizmo's space. */
@@ -605,7 +645,8 @@ document.getElementById('reset').onclick = () => {
   pendingMark = null; marks.clear(); showDelta();
 };
 document.getElementById('send').onclick = submit;
-document.getElementById('stage').onchange = e => loadStage(e.target.value);
+document.getElementById('stage').onchange = e =>
+  loadStage(e.target.value).catch(err => say('could not load: ' + err.message));
 
 /* Fit the width as well as the height. A distance chosen from the radius fits the vertical field
    only, so on a narrow upright screen the model would run off both sides. */

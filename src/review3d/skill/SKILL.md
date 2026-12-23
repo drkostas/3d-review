@@ -84,7 +84,12 @@ cd model && python -m review3d.bench.thread --list        # state, id, replies, 
 Each `submissions/<id>.json` holds `kind` ("move" or "mark"), `stage`, `part`, `said`, `camera`
 (`eye`, `at`), `view`, `shots` (`before`, `after` PNG names) and either `mark` (`part`, `at`,
 `r_mm`) or `change` (`move_mm`, `move_len_mm`, `turn_deg`, `turn_axis`, `turn_axis_named`,
-`space`, `scale`, `centre_before`, `centre_after`).
+`space`, `scale`, `scale_xyz`, `scale_axes`, `centre_before`, `centre_after`). A submission with both
+a change and a mark is a "move", and its `mark` names its own part.
+
+A size can be changed along one axis only. `scale_xyz` has one factor for each axis in `scale_axes`,
+measured before the turn, and `scale` is the factor furthest from 1. Apply `scale` alone only when
+the three factors are equal.
 
 `turn_axis_named` names an axis only when the turn is within 2 degrees of it. Otherwise it says
 "a free axis" and how far the nearest named axis is, so `turn_axis` is always the turn itself.
