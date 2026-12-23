@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.5
+
+- **Fix: a move made while the parts are slid together is recorded in the right place.** With the "apart" slider below 100% the ghost was drawn away from its part by the slider's distance, and `centre_after` had the same error.
+- **Fix: a marked spot is recorded on the part that was marked.** When another part had been picked up first and left untouched, the submission named that part and called itself a move. A mark is also cleared when another stage is opened, because it was sent under the new stage with the old coordinates, and it now goes with its part when the parts are slid apart or together.
+- **Fix: a stretch along one axis is recorded.** Only the first axis was read, so a stretch along another one said "nothing changed yet". `change` now has `scale_xyz` (one factor for each axis) and `scale_axes` (those axes, before the turn). `scale` is the factor furthest from 1, and is unchanged for a size changed all round.
+- **Fix: a part keeps the name it has in the stage.** "left arm" was recorded as "left_arm" and lost its joint and its axes, and with both "arm.1" and "arm1" in a stage a move of the first was recorded on the second.
+- **Fix: a reply goes to the comment on the screen.** When two comments were opened quickly and the first answered last, the page showed the first and sent the reply to the second. In the same way, only the stage chosen last is drawn now.
+- **Fix: a stage that was rebuilt while the page was open is read with its new joints and axes** the next time it is opened.
+- **Fix: a carried part appears once in the after picture**, and a mark with no change shows the part as built in both pictures.
+
 ## 0.4.4
 
 - **Fix: a comment, a reply or a submission is no longer lost when two are saved at once.** The bench answers each request on its own thread and rewrote a submission's file in place, so a comment sent while "Publish all" was running could be accepted and then overwritten, and a write that stopped halfway left a broken file. Every change to a submission now holds a lock on the folder (`thread.changing`), which also holds against an assistant replying from another process, and every file is written whole and then swapped in (`thread.write_whole`). On Windows, which has no `fcntl`, the lock holds inside one process only.
