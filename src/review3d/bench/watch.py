@@ -35,6 +35,10 @@ _STEPS = set()
 _STOPPING = [False]
 
 
+#: how long a step that ran past its timeout has, after SIGTERM, to end what it started
+STOP_GRACE_S = 45.0
+#: how long the output of an ended step is read for before it is left
+READ_GRACE_S = 5.0
 #: the longest a hold that names its end may last, from when it was written
 HOLD_MAX_S = 24 * 3600.0
 
@@ -181,33 +185,60 @@ class Watcher:
                 "held": self.held(), "editing": self.editing()}
 
 
-def run_step(code, what, cwd=None, timeout=2400, prefix=None, env=None, log=print):
+def run_step(code, what, cwd=None, timeout=2400, prefix=None, env=None, log=print, grace=STOP_GRACE_S):
     """Run `code` in a fresh Python interpreter, in its own process group, and say if it failed.
 
     `prefix` is a command to run it under (a job queue or a memory cap), as a list. On a timeout
-    the whole process group is ended, so nothing it started is left running. The last lines of its
-    output are passed to `log`. Raises RuntimeError when the step exits non-zero.
+    the process group gets SIGTERM and `grace` seconds to end what it started, then SIGKILL. A job
+    queue often runs its job in a session of its own, which only the queue can end. The last lines
+    of the output are passed to `log`. Raises RuntimeError when the step exits non-zero or runs
+    past its timeout.
     """
     cmd = list(prefix or []) + [sys.executable, "-c", code]
     c = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True, start_new_session=True,
                          env={**os.environ, **env} if env else None)
     _STEPS.add(c)
+    late = False
     try:
         out, err = c.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(c.pid, signal.SIGKILL)
-        except OSError:
-            c.kill()
-        out, err = c.communicate()
+        late = c.poll() is None           # a step that ended by itself, with its output held open, is not late
+        out, err = _end(c, grace)
     finally:
         _STEPS.discard(c)
     for line in (out or "").strip().splitlines()[-3:] + (err or "").strip().splitlines()[-4:]:
         log(f"    | {line}")
+    if late:
+        raise RuntimeError(f"{what} did not finish in {timeout:g} s and was ended")
     if c.returncode != 0:
         raise RuntimeError(f"{what} failed in its own process (exit {c.returncode})")
     return c.returncode
+
+
+def _end(c, grace):
+    """End the process group of `c`, SIGTERM first and SIGKILL after `grace` seconds, and return its output.
+
+    The output is never waited for without a limit. A process that left the group keeps the pipes
+    open for as long as it runs, and reading them to the end would hold the watcher until then.
+    """
+    got = (b"", b"")
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, READ_GRACE_S)):
+        try:
+            os.killpg(c.pid, sig)
+        except OSError:                   # the group is gone, or only its ended leader is left
+            pass
+        try:
+            return c.communicate(timeout=wait)
+        except subprocess.TimeoutExpired as e:
+            got = (e.output or b"", e.stderr or b"")
+    for pipe in (c.stdout, c.stderr):
+        pipe.close()
+    try:
+        c.wait(timeout=READ_GRACE_S)
+    except subprocess.TimeoutExpired:     # stuck in a system call that no signal ends
+        pass
+    return tuple(x if isinstance(x, str) else x.decode(errors="replace") for x in got)
 
 
 def stop_steps():
