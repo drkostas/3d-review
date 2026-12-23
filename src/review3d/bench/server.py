@@ -31,6 +31,7 @@ import pathlib
 import socketserver
 import threading
 import time
+import urllib.parse
 from http.server import SimpleHTTPRequestHandler
 
 from review3d.bench import thread as _TH
@@ -80,11 +81,17 @@ def make_handler(bench):
         def translate_path(self, path):
             # The first folder that has the file wins: the project's folders first, then the
             # bench's own pages. A path that resolves outside its folder is not served from it.
-            rel = path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
+            # Inside means under the folder itself, so a sibling whose name only starts the same
+            # (`model-private` beside `model`) is outside.
+            rel = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0]).lstrip("/")
             for d in dirs:
-                cand = (d / rel).resolve()
-                if str(cand).startswith(str(d.resolve())) and cand.exists():
-                    return str(cand)
+                try:
+                    cand = (d / rel).resolve()
+                    if cand.is_relative_to(d.resolve()) and cand.exists():
+                        return str(cand)
+                except (OSError, ValueError):        # a name no file can have
+                    return str(STATIC / "no such file")
+            # What is left is a link the project put in its first folder, or nothing.
             return super().translate_path(path)
 
         def end_headers(self):
@@ -130,7 +137,8 @@ def make_handler(bench):
                                     "last_by": (th[-1].get("by") if th else None)})
                     return self.send_json({"threads": out})
                 if route.startswith("/api/thread/"):
-                    sid = route[len("/api/thread/"):].strip("/")
+                    # a part named in another alphabet gives an id the browser sends percent-encoded
+                    sid = urllib.parse.unquote(route[len("/api/thread/"):]).strip("/")
                     if not sid or "/" in sid or ".." in sid:
                         return self.send_json({"error": "bad id"}, 404)
                     if not (bench.subs / f"{sid}.json").exists():
@@ -145,7 +153,7 @@ def make_handler(bench):
                             continue
                     return self.send_json({"submissions": out})
                 if route.startswith("/api/sub/"):
-                    name = route[len("/api/sub/"):].strip("/")
+                    name = urllib.parse.unquote(route[len("/api/sub/"):]).strip("/")
                     f = bench.subs / name
                     if f.exists() and f.suffix == ".png" and f.parent == bench.subs:
                         return self.send_image(f.read_bytes(), "image/png")
@@ -209,8 +217,19 @@ def submit(bench, body):
     part = str(body.get("part") or "none")
     safe = "".join(c for c in part if c.isalnum() or c in "_-") or "none"
     now = _dt.datetime.now()
-    sid = f"{now.strftime('%Y%m%d-%H%M%S')}-{safe}"
     bench.subs.mkdir(parents=True, exist_ok=True)
+    with _TH.changing(bench.subs):
+        return _submit(bench, body, part, safe, now)
+
+
+def _submit(bench, body, part, safe, now):
+    # The id is good to a second, so a second submission on the same part in that second takes the
+    # next free number. It used to take the same id, and replaced the first.
+    base = sid = f"{now.strftime('%Y%m%d-%H%M%S')}-{safe}"
+    n = 1
+    while (bench.subs / f"{sid}.json").exists():
+        n += 1
+        sid = f"{base}-{n}"
     shots = {}
     for which in ("before", "after", "marked"):
         png = body.pop(which + "_png", "")
@@ -220,7 +239,7 @@ def submit(bench, body):
             shots[which] = name
     body.update({"id": sid, "at": now.astimezone().isoformat(), "shots": shots})
     body.setdefault("state", "new")
-    (bench.subs / f"{sid}.json").write_text(json.dumps(body, indent=2))
+    _TH.write_whole(bench.subs / f"{sid}.json", json.dumps(body, indent=2))
     bench.log(f"  submission {sid}: {body.get('kind')} on {part}: {(body.get('said') or '')[:70]}")
     return {"ok": True, "id": sid, "shots": shots}
 
@@ -231,6 +250,13 @@ def publish(bench):
     Returns a dict with `count`, `manifest`, `pinged` and `detail`. When nothing is new, the count
     is 0 and the notifier is not called.
     """
+    # Held for the whole publish, so a comment sent meanwhile is written before or after it and never
+    # over it, and a second press finds everything already stamped.
+    with _TH.changing(bench.subs):
+        return _publish(bench)
+
+
+def _publish(bench):
     subs = []
     for f in sorted(bench.subs.glob("*.json")):
         try:
@@ -252,7 +278,7 @@ def publish(bench):
     for f, d in subs:
         d["published"] = stamp
         d.setdefault("state", "new")
-        f.write_text(json.dumps(d, indent=1, ensure_ascii=False))
+        _TH.write_whole(f, _TH.as_json(d))
     try:
         pinged, detail = bench.notifier.notify(bench.publish_text(ids, subs, stamp, manifest.name))
     except Exception as e:

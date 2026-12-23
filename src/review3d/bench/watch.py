@@ -125,12 +125,16 @@ class Watcher:
             if not force:
                 # a name that failed is skipped until a source changes after the failure
                 late = [n for n in late if n not in self._failed or (newest is not None
-                                                                     and newest > self._failed[n])]
+                                                                     and newest != self._failed[n])]
             if not late and not force:
                 self.state["last"], self.state["error"] = [], None
                 self.state["failing"] = sorted(self._failed)
                 return []
-            self.repair(sorted(set(late)))
+            why = None
+            try:
+                self.repair(sorted(set(late)))
+            except Exception as e:                # `run_step` raises when a step fails: a failed repair
+                why = f"{type(e).__name__}: {e}"
             # ⛔ A REPAIR IS NOT A SUCCESS UNTIL THE NAMES ARE FRESH. Names still behind straight after
             # their repair failed, and are left alone until a source changes, instead of being
             # rebuilt on every pass for as long as the server runs.
@@ -142,7 +146,7 @@ class Watcher:
             self.state["last"] = sorted(set(late) - still)
             self.state["failing"] = sorted(self._failed)
             self.state["error"] = (f"still behind after their rebuild: {', '.join(sorted(still))}"
-                                   if still else None)
+                                   + (f" ({why})" if why else "") if still else why)
             return sorted(set(late))
         except Exception as e:                    # a watcher must never take the server down
             self.state["error"] = f"{type(e).__name__}: {e}"
@@ -163,13 +167,15 @@ class Watcher:
 
     def status(self):
         """What `/api/fresh` reports: what is behind, and what the watcher is doing about it."""
+        read = True
         try:
             late = list(self.stale())
-        except Exception as e:
+        except Exception as e:                    # what could not be read is not up to date
+            read = False
             late, self.state["error"] = [], f"{type(e).__name__}: {e}"
         rows = [{"sheet": n, "minutes": None} if isinstance(n, str) else {"sheet": n[0], "minutes": n[1]}
                 for n in late]
-        return {"stale": rows, "up_to_date": not late, "rebuilding": self.state["rebuilding"],
+        return {"stale": rows, "up_to_date": read and not late, "rebuilding": self.state["rebuilding"],
                 "checked": self.state["checked"], "last_rebuilt": self.state["last"],
                 "error": self.state["error"], "failing": list(self.state.get("failing", [])),
                 "held": self.held(), "editing": self.editing()}

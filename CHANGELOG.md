@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4
+
+- **Fix: a comment, a reply or a submission is no longer lost when two are saved at once.** The bench answers each request on its own thread and rewrote a submission's file in place, so a comment sent while "Publish all" was running could be accepted and then overwritten, and a write that stopped halfway left a broken file. Every change to a submission now holds a lock on the folder (`thread.changing`), which also holds against an assistant replying from another process, and every file is written whole and then swapped in (`thread.write_whole`). On Windows, which has no `fcntl`, the lock holds inside one process only.
+- **Fix: two submissions on one part in the same second are both kept.** The second took the first one's id and replaced it. It now gets the next free number at the end of its id.
+- **Fix: pressing "Publish all" twice at once notifies once.** Both presses found the same unpublished submissions and each sent a notification.
+- **Fix: text with half an emoji in it no longer empties a submission's file.** It has no UTF-8 form, so the write failed after the file was cleared.
+- **Fix: a folder whose name starts like a served one is not served.** With `model` served, `/../model-private/file` was answered. Only files inside the served folders are found now, and links placed in the first folder still work.
+- **Fix: a part named in another alphabet opens on the threads page.** Its thread and pictures answered 404.
+- **Fix: the watcher no longer says "up to date" when it could not read what is behind**, and a repair that raises counts as a failed one, so it is not run again on every pass until a source changes. A source copied back with an older date now counts as a change too.
+
 ## 0.4.3
 
 - **A watcher pass no longer reads every source file again when nothing changed.** `import_closure` and `fingerprint` now keep what each file held, keyed by its stat signature (device, inode, size, modification time and change time), and read a file again only when that signature moves. The change time is in the key because every write moves it and no copy can set it back, so a file copied back with its old modification time and the same size is still read again. A reading taken while the file was being written is not kept. Fingerprints are unchanged, so existing stamps still match. On a project of 46 source files whose stale check walks 15 import closures, one pass went from 0.334 to 0.044 CPU seconds, with peak memory unchanged (about 120 MB for the whole process, of which the kept readings are about 1.3 MB).
