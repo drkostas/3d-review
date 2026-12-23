@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- **Fix: a rebuild step that runs past its timeout no longer leaves its job running or stops the watcher.** The step's process group was ended with SIGKILL at once. A step run under a job queue (`run_step(prefix=...)`) has its real job in another session, which only the queue can end, so the job ran on, held the output pipe open, and the watcher waited for it with no limit. The group now gets SIGTERM and `grace` seconds first (`STOP_GRACE_S`, 45), then SIGKILL, and the output is read for at most `READ_GRACE_S` (5) after that. The error says that the step did not finish in its time, where it gave exit code -9.
+
 ## 0.4.5
 
 - **Fix: a move made while the parts are slid together is recorded in the right place.** With the "apart" slider below 100% the ghost was drawn away from its part by the slider's distance, and `centre_after` had the same error.

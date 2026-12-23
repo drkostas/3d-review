@@ -2,6 +2,7 @@ import os
 import pathlib
 import signal
 import sys
+import threading
 import time
 
 import pytest
@@ -144,6 +145,72 @@ def test_run_step_reports_a_failed_step_and_ends_a_slow_one(tmp_path):
     with pytest.raises(RuntimeError):
         watch.run_step("import time; time.sleep(30)", "a slow step", timeout=1, log=lambda s: None)
     assert time.time() - t < 10
+
+
+_WRAPPER = """
+import signal, subprocess, sys, time
+job = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"], start_new_session=True)
+open({pid!r}, "w").write(str(job.pid))
+def stop(*_a):
+    job.kill()
+    job.wait()
+    sys.exit(0)
+{handler}
+print("started", flush=True)
+{then}
+"""
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _timed_step(code, **kw):
+    """Run a step in a thread, so that one that never comes back fails the test and does not hang it."""
+    got, said = [], []
+
+    def go():
+        try:
+            got.append(watch.run_step(code, "a step", log=said.append, **kw))
+        except RuntimeError as e:
+            got.append(e)
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(15)
+    return (got[0] if got else None), said
+
+
+def test_a_step_past_its_timeout_can_end_the_job_it_started_in_a_session_of_its_own(tmp_path):
+    # what a job queue does: SIGKILL gave it no chance, and the job ran on with nobody waiting for it
+    pid = tmp_path / "pid"
+    code = _WRAPPER.format(pid=str(pid), handler="signal.signal(signal.SIGTERM, stop)", then="time.sleep(20)")
+    got, said = _timed_step(code, timeout=3)
+    job = int(pid.read_text())
+    try:
+        assert isinstance(got, RuntimeError) and "did not finish in 3 s" in str(got)   # though it exited 0
+        assert not _alive(job) and any("started" in s for s in said)
+    finally:
+        if _alive(job):
+            os.kill(job, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("then, late", [("time.sleep(20)", True), ("", False)])
+def test_a_job_that_holds_the_output_open_does_not_hold_the_watcher(tmp_path, monkeypatch, then, late):
+    monkeypatch.setattr(watch, "READ_GRACE_S", 0.5, raising=False)
+    pid = tmp_path / "pid"
+    kw = {"grace": 1} if hasattr(watch, "STOP_GRACE_S") else {}
+    got, said = _timed_step(_WRAPPER.format(pid=str(pid), handler="", then=then), timeout=3, **kw)
+    job = int(pid.read_text())
+    try:
+        assert _alive(job)                                  # it still holds the pipes, so this is the hard case
+        assert isinstance(got, RuntimeError) if late else got == 0
+        assert any("started" in s for s in said)
+    finally:
+        os.kill(job, signal.SIGKILL)
 
 
 def test_resolve_follows_a_module_that_hands_over_to_another(tmp_path):
