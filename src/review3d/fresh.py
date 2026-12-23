@@ -96,7 +96,9 @@ def _imports_by_line(raw):
     the check. Skipping it would lose every file it imports, and a picture would stay "current" after
     one of those changed. A line of text that only looks like an import costs nothing, because a name
     without a file is not followed."""
-    text = re.sub(r"#[^\n]*", "", raw.decode("utf-8", "replace")).replace("\\\n", " ")
+    text = raw.decode("utf-8", "replace").replace("\\\n", " ")
+    # once as it is and once without comments: a list may hold a comment, and a text may hold a "#"
+    text += "\n" + re.sub(r"#[^\n]*", "", text)
     start, end = r"(?:^|[;:])[ \t]*", r"(\([^)]*\)|[^\n;]+)"
 
     def names(part):

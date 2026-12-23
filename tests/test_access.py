@@ -102,5 +102,36 @@ def test_a_bench_under_its_own_domain_names_its_page():
     assert may("127.0.0.1", {**via, "Origin": "https://bench.example.net"}) is None
 
 
+def test_an_empty_text_and_an_empty_name_are_nobody():
+    unnamed = lambda ip: ("alice@example.com", None, [])
+    empty = lambda ip: ("alice@example.com", "", [])
+    for ask in (unnamed, empty, lambda ip: WHO.get(ip, (None, None, []))):
+        for none in ("", " ", [""], ["", " "], []):
+            may = access.tailnet_users("alice@example.com", none, ask=ask)
+            assert may("100.64.0.5", {}), none
+            assert may("127.0.0.1", served("alice@example.com", "100.64.0.5")), none
+            assert access.tailnet_users(none, None, ask=ask)("100.64.0.5", {}), none
+        assert ask is not unnamed or access.tailnet_users("alice@example.com", "laptop", ask=ask)("100.64.0.5", {})
+    for none in ("", [""], "https://"):
+        may = access.tailnet_users("alice@example.com", "laptop", ask=lambda ip: WHO[ip], pages=none)
+        assert may("127.0.0.1", {**served("alice@example.com", "100.64.0.5"), "Origin": "file://"}), none
+
+
+def test_an_empty_text_in_the_settings_lets_only_this_machine_post():
+    from review3d.bench import settings
+    may = settings.may_post({"post_from": "alice@example.com", "post_devices": "", "tailscale": "/nonexistent"})
+    assert may("127.0.0.1", {}) is None
+    assert may("127.0.0.1", served("alice@example.com", "100.64.0.5"))
+
+
+def test_one_name_written_without_a_list_is_that_name():
+    who = lambda ip: WHO.get(ip, (None, None, []))
+    may = access.tailnet_users("alice@example.com", "laptop", ask=who, pages="https://bench.example.net")
+    via = {**served("alice@example.com", "100.64.0.5"), "Host": "127.0.0.1:8766"}
+    assert may("127.0.0.1", {**via, "Origin": "https://bench.example.net"}) is None
+    assert may("127.0.0.1", {**via, "Origin": "https://b"})
+    assert may("127.0.0.1", {**via, **served("bob@example.com", "100.64.0.7")})
+
+
 def test_an_empty_list_of_devices_lets_none_post():
     assert check([])("100.64.0.5", {})

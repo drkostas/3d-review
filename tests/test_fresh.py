@@ -374,16 +374,48 @@ def test_what_a_hold_stopped_is_tried_again_and_not_called_failed(tmp_path):
     assert runs == [["back", "front"], ["back"]] and w.status()["up_to_date"]
 
 
+def test_a_repair_that_says_it_was_stopped_is_tried_again_and_one_that_broke_is_not():
+    for error, tries in ((watch.Stopped, 2), (RuntimeError, 1)):
+        runs = []
+
+        def repair(names):
+            runs.append(names)
+            raise error("the pause came and went meanwhile")
+
+        w = watch.Watcher(stale=lambda: ["front"], repair=repair, sources=lambda: [], quiet_s=0)
+        w.pass_once()
+        w.pass_once()
+        assert len(runs) == tries, error
+
+
+def test_a_forced_try_that_was_stopped_clears_an_older_failure():
+    errors, runs = [RuntimeError("broke"), watch.Stopped("paused"), RuntimeError("broke")], []
+
+    def repair(names):
+        runs.append(names)
+        raise errors[len(runs) - 1]
+
+    w = watch.Watcher(stale=lambda: ["front"], repair=repair, sources=lambda: [], quiet_s=0)
+    w.pass_once()
+    w.pass_once()
+    assert len(runs) == 1 and w.status()["failing"] == ["front"]
+    w.pass_once(force=True)                                  # the person asks for it, and it is stopped
+    assert w.status()["failing"] == []
+    w.pass_once()
+    w.pass_once()
+    assert len(runs) == 3 and w.status()["failing"] == ["front"]
+
+
 def test_the_imports_of_a_file_this_python_cannot_parse_are_followed(tmp_path):
     proj, pkgs = _project(tmp_path)
-    for n in ("one", "two", "three", "four", "five"):
+    for n in ("one", "two", "three", "four", "five", "six"):
         (proj / f"{n}.py").write_text("")
     (proj / "build.py").write_text(
         "import json, one as o\ndef make(x) -> !! newer syntax:\n    import helper; import two\n"
-        "    from three import (a,  # why, so\n        b)\ntry: from mylib . shapes import ball\nexcept: pass\n"
+        "    from three import (a,  # why, so\n        b)\n    s = \"#\"; import six\ntry: from mylib . shapes import ball\nexcept: pass\n"
         "from mylib.shapes import ball\nfrom . import four\n# import five\n")
     names = {f.name for f in fresh.import_closure("build", proj, pkgs)}
-    assert names == {"build.py", "one.py", "helper.py", "two.py", "three.py", "four.py",
+    assert names == {"build.py", "one.py", "helper.py", "two.py", "three.py", "four.py", "six.py",
                      "shapes.py", "core.py", "__init__.py"}
 
 
