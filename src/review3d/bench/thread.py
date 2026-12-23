@@ -18,11 +18,20 @@ The thread is stored inside the submission file itself (`submissions/<id>.json` 
 same `submissions/*.json` files, so reply pictures are written as `<id>-reply-N.png` and never as
 JSON files of their own.
 """
+import contextlib
 import datetime as _dt
 import json
+import os
 import pathlib
 import struct
+import tempfile
+import threading
 import zlib
+
+try:
+    import fcntl
+except ImportError:                          # Windows
+    fcntl = None
 
 import numpy as np
 import trimesh
@@ -91,8 +100,62 @@ def read(sub_id):
     return _normalise(json.loads(path(sub_id).read_text()))
 
 
+_CHANGING = threading.RLock()
+_HELD = set()                                # the folders this process holds, so a nested hold is free
+
+
+@contextlib.contextmanager
+def changing(subs=None):
+    """Hold the submissions folder for one read, change and write.
+
+    The bench answers each request on its own thread, and an assistant writes replies from another
+    process. Two of them changing one submission at the same time both read the old file, and the
+    second write drops what the first one added. The lock is a file in the folder, so it holds across
+    processes. Where the system has no `fcntl` (Windows), it holds inside this process only.
+    """
+    folder = pathlib.Path(subs or SUBS).resolve()
+    with _CHANGING:
+        if fcntl is None or folder in _HELD:
+            yield
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / ".lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            _HELD.add(folder)
+            try:
+                yield
+            finally:
+                _HELD.discard(folder)
+
+
+def write_whole(p, text):
+    """Write a file so a reader finds the old text or the new, never a part of it."""
+    p = pathlib.Path(p)
+    data = text.encode("utf-8")
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, p.stat().st_mode & 0o777 if p.exists() else 0o644)
+        os.replace(tmp, p)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def as_json(d):
+    """A submission as text. Half of a surrogate pair (an emoji cut in two) has no UTF-8 form, so a
+    submission that holds one is written with escapes instead."""
+    text = json.dumps(d, indent=1, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(d, indent=1)
+    return text
+
+
 def write(d):
-    path(d["id"]).write_text(json.dumps(d, indent=1, ensure_ascii=False))
+    write_whole(path(d["id"]), as_json(d))
     return d
 
 
@@ -123,6 +186,11 @@ def append(sub_id, by, text, shot=None, did=None, state=None, caption=None):
     """
     if by not in (REVIEWER, ASSISTANT):
         raise ValueError(f"an entry is by {REVIEWER!r} or by {ASSISTANT!r}, not {by!r}")
+    with changing():
+        return _append(sub_id, by, text, shot, did, state, caption)
+
+
+def _append(sub_id, by, text, shot, did, state, caption):
     d = read(sub_id)
     entry = {"by": by, "at": _dt.datetime.now().astimezone().isoformat(),
              "text": (text or "").strip()}

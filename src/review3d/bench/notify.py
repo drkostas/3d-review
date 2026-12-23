@@ -17,6 +17,7 @@ class FileNotifier:
     def notify(self, text):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         stamp = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
-        with self.path.open("a", encoding="utf-8") as f:
+        # `replace` because half of an emoji, cut by a length limit, has no UTF-8 form
+        with self.path.open("a", encoding="utf-8", errors="replace") as f:
             f.write(f"{stamp}  {text}\n")
         return True, f"written to {self.path}"
