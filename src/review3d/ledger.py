@@ -7,11 +7,14 @@ ledger wraps every step so that each one reports, for each watched part, what it
 The delta is exact, not fitted. A step that moves a part with `apply_translation` or
 `apply_transform` keeps the vertex order, so the rigid transform between the part's vertices
 before and after the step is recovered exactly by the Kabsch method. A part whose vertex count
-changed was rebuilt, and that is recorded as "rebuilt" rather than as a motion.
+changed was rebuilt, and that is recorded as "rebuilt" rather than as a motion. A part with the same
+vertices in another shape (a corner pulled, a mirror image, a stretch along one axis) is recorded as
+"reshaped", with `off_mm`, the furthest any vertex lies from the best rigid move.
 
 Code that runs between two steps (inline code in the pipeline body) is caught as well. Each
 wrapped step first compares the watched parts against where the previous step left them, and any
-change found there is logged as happening between those two steps.
+change found there is logged as happening between those two steps. What the pipeline does after its
+last step is compared when it returns.
 
 The step list is read from the pipeline's source with `steps_in`, never typed by hand, because a
 hand-kept list goes out of date and a step missing from it would be invisible to the ledger.
@@ -35,7 +38,7 @@ _LOG = []
 _SEEN = {"steps": 0}
 _LAST = {}          # part -> {"step": name of the step it last left, "v": its vertices then}
 _STEPS = []         # [(step name, n)] in the order the steps completed
-_RUN = {"i": 0}     # steps completed in the current run
+_RUN = {"i": 0, "inside": False, "out": None}     # steps completed in the current run, and its parts while it runs
 _WATCH = set()      # the parts being followed, set by `install` and read by every wrapper
 _THRESH = {"deg": 0.5, "scale": 0.005, "mm": 0.05}
 
@@ -43,7 +46,7 @@ _THRESH = {"deg": 0.5, "scale": 0.005, "mm": 0.05}
 def _changed(d):
     """True when a Kabsch delta is above the thresholds in `_THRESH`, or the part was rebuilt."""
     return d is None or d[0] > _THRESH["deg"] or abs(d[1] - 1.0) > _THRESH["scale"] \
-        or d[2] > _THRESH["mm"]
+        or d[2] > _THRESH["mm"] or d[3] > _THRESH["mm"]
 
 
 def _entry(step, n, part, d, **more):
@@ -53,6 +56,8 @@ def _entry(step, n, part, d, **more):
     else:
         e.update({"what": "moved", "deg": round(d[0], 2), "scale": round(d[1], 4),
                   "mm": round(d[2], 3)})
+        if d[3] > _THRESH["mm"]:                 # no rigid move explains it, so deg and scale do not either
+            e.update({"what": "reshaped", "off_mm": round(d[3], 3)})
     e.update(more)
     return e
 
@@ -85,8 +90,15 @@ def delta(a, b):
     """(degrees turned, scale ratio, mm moved) between two vertex arrays, or None if rebuilt.
 
     The arrays must list the same vertices in the same order. A different shape means the part
-    was rebuilt and no rigid transform exists between the two.
+    was rebuilt and no rigid transform exists between the two. The three numbers are the best fit, so
+    they describe a part that was moved, turned or sized, and not one whose shape changed.
     """
+    got = _fit(a, b)
+    return None if got is None else got[:3]
+
+
+def _fit(a, b):
+    """`delta`, and the furthest any vertex lies from where that turn, scale and move would put it."""
     if a.shape != b.shape:
         return None
     ca, cb = a.mean(0), b.mean(0)
@@ -97,7 +109,8 @@ def delta(a, b):
     d = float(np.sign(np.linalg.det(Vt.T @ U.T)))
     R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T
     ang = float(np.degrees(np.arccos(np.clip((np.trace(R) - 1.0) / 2.0, -1.0, 1.0))))
-    return ang, float(sb / sa), float(np.linalg.norm(cb - ca))
+    off = float(np.linalg.norm(B0 - (sb / sa) * A0 @ R.T, axis=1).max()) if len(a) else 0.0
+    return ang, float(sb / sa), float(np.linalg.norm(cb - ca)), off
 
 
 def begin_run():
@@ -109,6 +122,24 @@ def begin_run():
     _SEEN["steps"] = 0
 
 
+def _after_last_step():
+    """Log what changed after the pipeline's last step. No step follows it, so no entry check runs."""
+    out = _RUN["out"]
+    if out is None:
+        return
+    for p, last in list(_LAST.items()):
+        if p not in _WATCH:
+            continue
+        m = out.get(p)
+        gap = f"after {last['step']}"
+        if m is None:
+            _LOG.append({"step": gap, "n": _RUN["i"], "part": p, "what": "removed", "inline": True})
+            continue
+        d = _fit(last["v"], np.asarray(m.vertices, float))
+        if _changed(d):
+            _LOG.append(_entry(gap, _RUN["i"], p, d, inline=True))
+
+
 def install(mod, watch, names=None, pipeline=None):
     """Wrap every step that the function `pipeline` in module `mod` calls.
 
@@ -116,7 +147,8 @@ def install(mod, watch, names=None, pipeline=None):
     and is required. `names` is the list of steps to wrap. By default it is read from the
     module's own source with `steps_in`. Returns the list of step names.
 
-    The pipeline function itself is also wrapped, so that every call to it starts a new run.
+    The pipeline function itself is also wrapped, so that every call to it starts a new run and what
+    it does after its last step is logged too.
     Callers reach it through the module attribute, so they get the wrapper.
     """
     if not pipeline:
@@ -131,7 +163,13 @@ def install(mod, watch, names=None, pipeline=None):
     if callable(top) and not getattr(top, "_ledgered", False):
         def _pipeline(*a, _f=top, **k):
             begin_run()
-            return _f(*a, **k)
+            _RUN["inside"] = True
+            try:
+                r = _f(*a, **k)
+                _after_last_step()
+            finally:
+                _RUN.update(inside=False, out=None)      # the parts are not kept alive after the run
+            return r
         _pipeline.__name__ = pipeline
         _pipeline._ledgered = True
         _pipeline.__wrapped__ = top
@@ -145,6 +183,8 @@ def install(mod, watch, names=None, pipeline=None):
             def g(*a, **k):
                 out = a[0] if a and isinstance(a[0], dict) else None
                 if out is not None:
+                    if order["inside"]:
+                        order["out"] = out
                     # On entry, log anything that changed since the previous step left. This is
                     # the check that sees inline code; the per-step check below cannot.
                     for p, last in list(_LAST.items()):
@@ -157,7 +197,7 @@ def install(mod, watch, names=None, pipeline=None):
                                          "what": "removed", "inline": True})
                             del _LAST[p]
                             continue
-                        d = delta(last["v"], np.asarray(m.vertices, float))
+                        d = _fit(last["v"], np.asarray(m.vertices, float))
                         if _changed(d):
                             _LOG.append(_entry(gap, order["i"], p, d, inline=True))
                 before = ({p: np.asarray(out[p].vertices, float).copy()
@@ -172,7 +212,7 @@ def install(mod, watch, names=None, pipeline=None):
                         if m is None:
                             _LOG.append({"step": nm, "n": order["i"], "part": p, "what": "removed"})
                             continue
-                        d = delta(va, np.asarray(m.vertices, float))
+                        d = _fit(va, np.asarray(m.vertices, float))
                         if _changed(d):
                             _LOG.append(_entry(nm, order["i"], p, d))
                     # On exit, remember where every watched part was left, for the next entry check.
@@ -204,7 +244,7 @@ def mark(out, label, parts=None):
         if last is None or m is None:
             continue
         now = np.asarray(m.vertices, float)
-        d = delta(last["v"], now)
+        d = _fit(last["v"], now)
         if _changed(d):
             e = _entry(label, n, p, d, inline=True)
             e["what"] = "asserted"

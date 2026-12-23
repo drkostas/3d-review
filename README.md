@@ -46,7 +46,7 @@ print(ledger.missing(mybuild, "build"))   # steps the pipeline calls that the le
 ledger.write("ledger.json")
 ```
 
-The steps are read from the pipeline's own source, so a step added later is never invisible to it. Moves are measured exactly (the rigid transform between the vertices before and after), and a part whose vertex count changed is reported as rebuilt.
+The steps are read from the pipeline's own source, so a step added later is never invisible to it. Moves are measured exactly (the rigid transform between the vertices before and after), a part whose vertex count changed is reported as rebuilt, and one with the same vertices in another shape as reshaped.
 
 ## The board
 

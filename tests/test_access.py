@@ -58,3 +58,24 @@ def test_whois_answers_are_kept_for_a_while():
     for _ in range(3):
         assert may("100.64.0.5", {}) is None
     assert asked == ["100.64.0.5"]
+
+
+def test_a_page_of_another_website_may_not_post_in_the_reviewers_name():
+    may = check()
+    here = {"Host": "127.0.0.1:8766"}
+    assert may("127.0.0.1", {**here, "Origin": "http://127.0.0.1:8766"}) is None
+    assert may("127.0.0.1", {**here, "Origin": "http://localhost:8766"}) is None
+    assert "https://example.org" in may("127.0.0.1", {**here, "Origin": "https://example.org"})
+    assert may("127.0.0.1", {**here, "Origin": "null"})                      # a page with no address of its own
+    # a site can point its own name at this machine, so its name is not taken for the bench's
+    assert may("127.0.0.1", {"Host": "example.org:8766", "Origin": "http://example.org:8766"})
+
+    via = {**served("alice@example.com", "100.64.0.5"), "Host": "bench.example.net"}
+    assert may("127.0.0.1", {**via, "Origin": "https://bench.example.net"}) is None
+    assert "example.org" in may("127.0.0.1", {**via, "Origin": "https://example.org"})
+    assert may("100.64.0.5", {"Host": "100.64.0.1:8766", "Origin": "http://100.64.0.1:8766"}) is None
+    assert "example.org" in may("100.64.0.5", {"Host": "100.64.0.1:8766", "Origin": "https://example.org"})
+
+
+def test_an_empty_list_of_devices_lets_none_post():
+    assert check([])("100.64.0.5", {})

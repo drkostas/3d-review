@@ -459,6 +459,33 @@ def test_apply_cuts_splits_a_part_where_a_blade_crosses():
     assert max(y for _, y in out["bar_2"]["outer"]) == 19
 
 
+def _mm2(outline):
+    from shapely.geometry import Polygon
+    return Polygon(outline["outer"], outline["holes"]).area
+
+
+def test_a_cut_piece_does_not_overwrite_a_part_with_that_name():
+    pytest.importorskip("shapely")
+    parts = {"bar": [(0, 0), (10, 0), (10, 40), (0, 40)],
+             "bar_2": [(30, 0), (40, 0), (40, 40), (30, 40)],
+             "cut": [(-5, 19), (15, 19), (15, 21), (-5, 21)]}
+    for order in (list(parts), list(parts)[::-1]):
+        out = P.apply_cuts({n: parts[n] for n in order})
+        assert set(out) == {"bar_1", "bar_2", "bar_3"}
+        assert _mm2(out["bar_2"]) == pytest.approx(400)
+        assert sum(_mm2(o) for o in out.values()) == pytest.approx(780)
+
+
+def test_an_outline_that_crosses_itself_keeps_all_it_encloses():
+    pytest.importorskip("shapely")
+    away = [(100, 0), (101, 0), (101, 1), (100, 1)]
+    out = P.apply_cuts({"tie": [(0, 0), (20, 20), (20, 0), (0, 20)], "cut": away})
+    assert sum(_mm2(o) for o in out.values()) == pytest.approx(200)
+    plate = {"outer": [(0, 0), (40, 0), (40, 20), (0, 20)], "holes": [[(35, 5), (45, 5), (45, 15), (35, 15)]]}
+    out = P.apply_cuts({"plate": plate, "cut": away})
+    assert sum(_mm2(o) for o in out.values()) == pytest.approx(750)
+
+
 # --------------------------------------------------------------------------- live
 
 def _live_settings():

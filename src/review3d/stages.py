@@ -33,6 +33,7 @@ import numpy as np
 import trimesh
 
 from base3d import show
+from base3d.mesh import surface_points
 
 PART_COLOUR = (236, 236, 231, 255)
 
@@ -53,7 +54,9 @@ def _scene(parts, colours):
 
 def _frame(mesh):
     """The part's centre, principal axes (longest first, right-handed) and spread along each."""
-    pv = np.asarray(mesh.vertices, float)
+    # Points spread over the surface, because the corners crowd where a mesh is finely detailed: a rod
+    # with a fine collar had its long axis across it. A mesh with no area has only its corners.
+    pv = np.asarray(surface_points(mesh, 6000) if mesh.area > 0 else mesh.vertices, float)
     pc = pv.mean(axis=0)
     _u, sv, vt = np.linalg.svd(pv - pc, full_matrices=False)
     ax = vt[:3].copy()

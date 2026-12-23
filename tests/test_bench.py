@@ -279,3 +279,14 @@ def test_settings_turn_the_tailnet_check_on(tmp_path):
     assert may is not None and may("127.0.0.1", {}) is None
     assert "neither this machine" in may("192.0.2.4", {})
     assert settings.may_post(settings.load(tmp_path / "none.toml")) is None
+
+
+def test_access_settings_that_name_nobody_do_not_open_the_bench(tmp_path):
+    from review3d.bench import settings
+    toml = tmp_path / "bench.toml"
+    toml.write_text("post_from = []\n")
+    may = settings.may_post(settings.load(toml))
+    assert may is not None and may("192.0.2.4", {})
+    toml.write_text('post_devices = ["laptop"]\n')
+    with pytest.raises(ValueError, match="post_from"):
+        settings.may_post(settings.load(toml))

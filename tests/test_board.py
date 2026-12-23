@@ -320,3 +320,11 @@ def test_table_shows_verdicts_values_and_where_to_look():
     assert "red" in text and "lid clears" in text and "(needs 0.2 to 0.5)" in text
     assert "see the side view" in text
     assert "2 green, 1 red, 0 unknown" in text
+
+
+@pytest.mark.parametrize("value", [[float("nan"), 0.1], [0.1, float("nan")], []])
+def test_a_reading_with_a_number_missing_is_unknown_never_green(value):
+    # the largest of several, taken with `max`, can pass over a missing one
+    board = B.Board([B.Row("gaps", "no gap you can see", lambda d: value, lambda v: max(v, default=0) < 0.3)])
+    (r,) = board.run(healthy())
+    assert r.verdict == B.UNKNOWN

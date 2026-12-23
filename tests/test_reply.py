@@ -288,3 +288,26 @@ def test_say_passes_the_picture_options_through(tmp_path):
     assert silhouette(block(), eye, at, 16, 800, 480).sum() > 3 * silhouette(block(), eye, at, 32, 800, 480).sum()
     model = lambda img: (np.abs(img.astype(int) - BG).max(axis=-1) > 12).sum()
     assert model(close) > 3 * model(wide)
+
+
+def test_a_reply_without_the_circle_does_not_show_it_as_removed_material(tmp_path):
+    stages.write_stages({"assembled": {"block": trimesh.creation.box((40, 24, 16))}}, tmp_path)
+    subs = tmp_path / "submissions"
+    d = submission(subs, width=900, height=600, eye=(60, -120, 40), at=(0, 0, 0))
+    d["mark"] = {"part": "block", "at": [-19, -12, -7], "r_mm": 6.0}       # at a corner, half of it over nothing
+    (subs / "s1.json").write_text(json.dumps(d))
+    thread.configure(subs, tmp_path / "stages")
+    thread.render_reply("s1", name="s1-before.png", shadow_picture=False)  # the page's picture, circle and all
+    for mark in (True, False):
+        shown = thread.read_png(subs / thread.render_reply("s1", name="a.png", mark=mark))
+        plain = thread.read_png(subs / thread.render_reply("s1", name="b.png", mark=mark, shadow_picture=False))
+        assert (shown == plain).all(), mark
+
+
+def test_a_parts_long_axis_does_not_follow_where_its_corners_crowd():
+    rod = trimesh.creation.box((60, 4, 4))
+    collar = trimesh.creation.annulus(r_min=2.5, r_max=9.0, height=2.0, sections=256)
+    collar = collar.subdivide().subdivide()
+    collar.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    frame = stages._frame(trimesh.util.concatenate([rod, collar]))
+    assert abs(frame["axes"][0][0]) > 0.99

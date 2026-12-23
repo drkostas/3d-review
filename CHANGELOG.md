@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+Places where the package said "current", "held" or "green" and it was not so. Each has a test that fails on 0.4.6.
+
+- **The freshness check follows every way of writing an import.** It read imports line by line, so `import os, helper`, an import inside `try:`, a folder's module (`from sub.part import x`) and a list with a comment in it were missed, and a picture stayed "current" after that file changed. The files are now parsed. **Every picture whose sources grow by this reads as stale once.**
+- **`import_closure` raises `FileNotFoundError` when the builder has no file.** With its name misspelt it returned no files, and a fingerprint of no files never changes.
+- **The ledger logs a part that changed shape.** A pulled corner, a mirror image or a stretch along one axis keeps the number of corners, and was logged as a small move or not at all. Such a part is now `"what": "reshaped"`, with `off_mm`, the furthest a corner lies from the best rigid move.
+- **The ledger logs what the pipeline does after its last step**, as `after <step>`. No step followed it, so nothing looked.
+- **`apply_cuts` no longer overwrites a part with a cut piece.** With a part called "bar_2" on the page, the second piece of "bar" replaced it. The piece now takes the next free number.
+- **`apply_cuts` keeps all of an outline that crosses itself.** One half of it was dropped.
+- **A board row with one number missing is unknown.** A bar that takes the largest of several passed over it and read green. An empty reading is unknown too.
+- **Two processes cannot hold the rebuild lock at once.** Both could read it as free before either wrote its name.
+- **Access: `post_devices` without `post_from` is refused at the start, and an empty list names nobody.** Both left the bench open to every caller.
+- **Access: a post from a page of another website is refused** when `post_from` is set. A site open in the reviewer's browser could post to the bench in their name.
+- **A reply with `mark=False` no longer shows the circle as removed material** where it stuck out past the model.
+- **A part's long axis is measured on its surface.** Corners crowd where a mesh is finely detailed, and a rod with a fine collar had its long axis across it.
+
 ## 0.4.6
 
 - **Fix: a rebuild step that runs past its timeout no longer leaves its job running or stops the watcher.** The step's process group was ended with SIGKILL at once. A step run under a job queue (`run_step(prefix=...)`) has its real job in another session, which only the queue can end, so the job ran on, held the output pipe open, and the watcher waited for it with no limit. The group now gets SIGTERM and `grace` seconds first (`STOP_GRACE_S`, 45), then SIGKILL, and the output is read for at most `READ_GRACE_S` (5) after that. The error says that the step did not finish in its time, where it gave exit code -9.

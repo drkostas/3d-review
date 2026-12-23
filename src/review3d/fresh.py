@@ -21,12 +21,17 @@ is used only for a picture that was never stamped.
     ... draw the picture ...
     Stamps("out/.fingerprints.json").put("front-view", fp)
 """
+import ast
 import contextlib
 import hashlib
 import json
 import os
 import pathlib
-import re
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 #: the `why` of a picture or stage that should exist and does not
 MISSING = "not on disk"
@@ -94,33 +99,28 @@ def import_closure(root, folder, packages=None, skip=(), resolve=None):
     changes the verdict on everything it reports about. `resolve(dotted)` may return the dotted
     name of the module that one really runs, for a re-export module that hands over to another
     (`ball = import_module("mylib.shapes").ball`), and the walk follows that module in its place.
-    Returns the files, sorted.
+    Returns the files, sorted. Raises `FileNotFoundError` when `root` itself has no file, because a
+    fingerprint of no files never changes and would call the picture current for ever.
     """
     folder = pathlib.Path(folder)
     packages = {k: pathlib.Path(v) for k, v in (packages or {}).items()}
-    names = "|".join(re.escape(p) for p in packages) or r"(?!)"
-    plain = re.compile(r"^\s*(?:from\s+(\w+)\s+import|import\s+(\w+))", re.M)
-    from_pkg = re.compile(r"^\s*from\s+(" + names + r")(?:\.([\w.]+))?\s+import\s+(\([^)]*\)|[^\n#]+)", re.M)
-    import_pkg = re.compile(r"^\s*import\s+((?:" + names + r")(?:\.[\w.]+)?)", re.M)
-    relative = re.compile(r"^\s*from\s+(\.+)([\w.]*)\s+import\s+(\([^)]*\)|[^\n#]+)", re.M)
-    # the scan depends on which packages are followed, so a reading is kept per set of names
-    scan = tuple(sorted(packages))
 
     def scan_imports(raw):
-        text = raw.decode("utf-8")
-        return (plain.findall(text), import_pkg.findall(text), from_pkg.findall(text),
-                relative.findall(text))
+        """Every import in one file, as (dots before the module, the module, the names taken from it)."""
+        found = []
+        for node in ast.walk(ast.parse(raw)):
+            if isinstance(node, ast.Import):
+                found += [(0, n.name, ()) for n in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                found.append((node.level, node.module or "", tuple(n.name for n in node.names)))
+        return found
 
     def file_of(name):
-        top = name.split(".")[0]
-        if top in packages:
-            return _module_file(packages[top], name)
-        f = folder / f"{name}.py"
-        return f if f.exists() else None
-
-    def imported_names(text):
-        return [n.strip().split(" as ")[0].strip()
-                for n in text.replace("(", " ").replace(")", " ").replace("\n", " ").split(",")]
+        bits = name.split(".")
+        if bits[0] in packages:
+            return _module_file(packages[bits[0]], name)
+        here = folder.joinpath(*bits)
+        return next((f for f in (here.with_name(here.name + ".py"), here / "__init__.py") if f.exists()), None)
 
     seen, queue, out = set(skip) - {root}, [root], set()
 
@@ -143,28 +143,20 @@ def import_closure(root, folder, packages=None, skip=(), resolve=None):
             continue
         out.add(f)
         try:
-            found = _cached(("imports", scan), f, scan_imports)
+            found = _cached("imports", f, scan_imports)
         except OSError:
             continue
-        found_plain, found_import_pkg, found_from_pkg, found_relative = found
-        for a, b in found_plain:
-            nxt = a or b
-            if nxt and nxt not in packages:
-                queue.append(nxt)
-        for dotted in found_import_pkg:
-            queue.extend(with_parents(dotted))
-        for pkg, sub, imported in found_from_pkg:
-            base = f"{pkg}.{sub}" if sub else pkg
-            queue.extend(with_parents(base))
-            queue.extend(f"{base}.{n}" for n in imported_names(imported) if n)
-        if name.split(".")[0] in packages:
-            # relative imports inside a package: from .x import y, from .. import z
-            here = name.split(".") if f.name == "__init__.py" else name.split(".")[:-1]
-            for dots, sub, imported in found_relative:
-                up = here[: len(here) - (len(dots) - 1)] if len(dots) > 1 else here
-                base = ".".join(up + ([sub] if sub else []))
-                queue.append(base)
-                queue.extend(f"{base}.{n}" for n in imported_names(imported) if n)
+        except (SyntaxError, ValueError):
+            continue            # half-written: its own bytes are in the fingerprint, so mending it dates the picture
+        here = name.split(".") if f.name == "__init__.py" else name.split(".")[:-1]
+        for level, module, taken in found:
+            # `from .x import y` counts from this file's own package, `from ..x` from the one above it
+            up = here[: max(0, len(here) - (level - 1))] if level else []
+            base = ".".join(up + ([module] if module else []))
+            queue.extend(with_parents(base) if base else [])
+            queue.extend(f"{base}.{n}" if base else n for n in taken)
+    if not out:
+        raise FileNotFoundError(f"no source file for the module {root!r} in {folder}")
     return sorted(out)
 
 
@@ -292,6 +284,33 @@ def _alive(pid):
 
 
 @contextlib.contextmanager
+def _only_reader(path):
+    """The lock file open for one process at a time, so its pid is read and replaced in one go."""
+    while True:
+        f = open(path, "a+")
+        try:
+            if fcntl is not None:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                try:
+                    if not os.path.samestat(os.fstat(f.fileno()), os.stat(path)):
+                        continue                      # it was removed while we waited; take the new one
+                except FileNotFoundError:
+                    continue
+            f.seek(0)
+            yield f
+            return
+        finally:
+            f.close()
+
+
+def _pid_in(f):
+    try:
+        return int(f.read().strip() or 0)
+    except ValueError:
+        return 0
+
+
+@contextlib.contextmanager
 def lock(path):
     """Hold `path` as the one rebuild running: yields True when held, False when another live
     process holds it. The holder's pid is in the file, so a lock left by a killed process is
@@ -300,22 +319,21 @@ def lock(path):
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     me = os.getpid()
-    try:
-        other = int(path.read_text().strip() or 0)
-    except (OSError, ValueError):
-        other = 0
-    if other == me:
-        yield True
+    with _only_reader(path) as f:
+        other = _pid_in(f)
+        taken = not other or (other != me and not _alive(other))
+        if taken:
+            f.seek(0)
+            f.truncate()
+            f.write(str(me))
+    if not taken:
+        yield other == me
         return
-    if other and _alive(other):
-        yield False
-        return
-    path.write_text(str(me))
     try:
         yield True
     finally:
         try:
-            if path.read_text().strip() == str(me):
+            if path.exists() and path.read_text().strip() == str(me):
                 path.unlink()
         except OSError:
             pass

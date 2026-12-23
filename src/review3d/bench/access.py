@@ -16,6 +16,8 @@ How each request is judged:
   itself is asked of `tailscale whois`, which nothing in the request can change. Headers are not
   trusted on this path, because a direct caller can send any header it likes.
 - From anywhere else: refused.
+- Whoever asks, a page of another website is refused. A browser sends a page's address (`Origin`) with
+  each post, and any site the reviewer has open could otherwise post to the bench in their name.
 
 A check returns None to allow a post, or the reason it was refused, which the caller is shown.
 """
@@ -23,6 +25,7 @@ import ipaddress
 import json
 import subprocess
 import time
+import urllib.parse
 
 TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
@@ -48,6 +51,28 @@ def whois(ip, cli="tailscale"):
     return (d.get("UserProfile") or {}).get("LoginName"), name, list(node.get("Tags") or [])
 
 
+def _other_site(headers, loopback_only):
+    """The website a post came from when it is not the bench's own page, or None.
+
+    A program sends no `Origin`. A page of the bench sends the address the browser has open, which is
+    also the host the request is for. With `loopback_only` (no proxy in between) that host has to be
+    this machine's own name, since a site can point its own name at this machine.
+    """
+    origin = str(headers.get("Origin") or "").strip()
+    if not origin:
+        return None
+    at = urllib.parse.urlsplit(origin)
+    if loopback_only:
+        try:
+            own = at.hostname == "localhost" or _ip(at.hostname).is_loopback
+        except ValueError:
+            own = False
+    else:
+        own = bool(at.netloc) and at.netloc.lower() in {
+            str(headers.get(h) or "").strip().lower() for h in ("Host", "X-Forwarded-Host")}
+    return None if own else origin
+
+
 def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0):
     """A `may_post` check that lets only these Tailscale users post, and only from these devices
     when `devices` is given (device names as Tailscale shows them, for example "laptop").
@@ -56,7 +81,7 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0):
     Answers are kept for `ttl_s` seconds.
     """
     allowed = {str(x).lower() for x in logins}
-    named = {str(x).lower() for x in devices} if devices else None
+    named = {str(x).lower() for x in devices} if devices is not None else None
     cache = {}
 
     def lookup(ip):
@@ -85,6 +110,9 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0):
             return f"{client_ip} is not an address"
         if ip.is_loopback:
             served = headers.get("Tailscale-Headers-Info") or headers.get("X-Forwarded-For")
+            site = _other_site(headers, loopback_only=not served)
+            if site:
+                return f"a page of {site} may not post to this bench"
             if not served:
                 return None                                  # a program on this machine
             login = headers.get("Tailscale-User-Login") or ""
@@ -98,6 +126,9 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0):
                 _l, device, _t = lookup(chain[-1])
             return judge(login, device, [], chain[-1] if chain else "the caller")
         if any(ip in net for net in TAILNET):
+            site = _other_site(headers, loopback_only=False)
+            if site:
+                return f"a page of {site} may not post to this bench"
             login, device, tags = lookup(str(ip))
             return judge(login, device, tags, str(ip))
         return f"{ip} is neither this machine nor a Tailscale address"
