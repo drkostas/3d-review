@@ -106,7 +106,7 @@ def _imports_by_line(raw):
 
     found = [(0, n, ()) for m in re.finditer(start + r"import[ \t]+" + end, text, re.M) for n in names(m[1])]
     found += [(len(m[1]), m[2], names(m[3])) for m in re.finditer(
-        start + r"from[ \t]*(\.*)[ \t]*([\w.]*)[ \t]+import\b[ \t]*" + end, text, re.M)]
+        start + r"from\b[ \t]*(\.*)[ \t]*((?:(?!import\b)\w[\w.]*)?)[ \t]*(?<![\w])import\b[ \t]*" + end, text, re.M)]
     return found
 
 

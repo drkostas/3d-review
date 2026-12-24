@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+Two small gaps left in 0.5.0. Each has a test that fails on 0.5.0.
+
+- **The freshness check follows `from .import helper` in a file that the running Python cannot parse.** Without a space after the dot the line was passed over, and a picture stayed "current" after `helper.py` changed.
+- **Access: the usual port in `post_pages` changes nothing.** A browser leaves `:443` out for `https` and `:80` for `http`, so a page listed with it was refused.
+
 ## 0.5.0
 
 Places where the package said "current", "held" or "green" and it was not so. Each has a test that fails on 0.4.6.

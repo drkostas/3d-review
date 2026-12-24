@@ -55,8 +55,12 @@ def whois(ip, cli="tailscale"):
 
 
 def _address(text):
-    """A page's address as it is compared: the host, with its port when that is not the usual one."""
-    return str(text or "").strip().lower().split("://")[-1].strip("/")
+    """A page's address as it is compared: the host, with its port when that is not the usual one.
+    A browser leaves the usual port of `http` and `https` out, so it is left out here too."""
+    scheme, _, rest = str(text or "").strip().lower().rpartition("://")
+    rest = rest.strip("/")
+    usual = {"http": ":80", "https": ":443"}.get(scheme)
+    return rest.removesuffix(usual) if usual else rest
 
 
 def _listed(names):
