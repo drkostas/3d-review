@@ -102,6 +102,16 @@ def test_a_bench_under_its_own_domain_names_its_page():
     assert may("127.0.0.1", {**via, "Origin": "https://bench.example.net"}) is None
 
 
+def test_the_usual_port_in_a_listed_page_changes_nothing():
+    via = {**served("alice@example.com", "100.64.0.5"), "Host": "127.0.0.1:8766"}
+    who = lambda ip: WHO.get(ip, (None, None, []))
+    for page, yes, no in (("https://bench.example.net:443/", "https://bench.example.net", "https://bench.example.net:80"),
+                          ("http://bench.example.net:80", "http://bench.example.net", "http://bench.example.net:443")):
+        may = access.tailnet_users("alice@example.com", ask=who, pages=page)
+        assert may("127.0.0.1", {**via, "Origin": yes}) is None
+        assert may("127.0.0.1", {**via, "Origin": no})
+
+
 def test_an_empty_text_and_an_empty_name_are_nobody():
     unnamed = lambda ip: ("alice@example.com", None, [])
     empty = lambda ip: ("alice@example.com", "", [])

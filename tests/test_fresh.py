@@ -419,6 +419,17 @@ def test_the_imports_of_a_file_this_python_cannot_parse_are_followed(tmp_path):
                      "shapes.py", "core.py", "__init__.py"}
 
 
+def test_spaces_in_an_import_do_not_matter_in_a_file_that_cannot_be_parsed():
+    read = lambda line: fresh._imports_by_line(line.encode() + b"\n!!\n")
+    for line, want in (("from .import helper", (1, "", ("helper",))), ("from . import helper", (1, "", ("helper",))),
+                       ("from ..import helper", (2, "", ("helper",))), ("from .sub import (a, b)", (1, "sub", ("a", "b"))),
+                       ("from important import a", (0, "important", ("a",))),
+                       ("from .import_tools import a", (1, "import_tools", ("a",))),
+                       ("from . sub import a", (1, "sub", ("a",))), ("from mylib.shapes import ball", (0, "mylib.shapes", ("ball",)))):
+        assert set(read(line)) == {want}, line
+    assert not read("from sub_import a") and not read("fromage import a")
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the lock between processes needs fcntl")
 def test_a_lock_is_not_removed_while_another_reads_it(tmp_path):
     path, held, end = tmp_path / ".lock", threading.Event(), threading.Event()
