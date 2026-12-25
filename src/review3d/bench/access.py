@@ -21,6 +21,7 @@ How each request is judged:
   website can also point its own name at the bench, so the address has to be this machine's, a
   Tailscale address, a name ending in `.ts.net` or a name without a dot. Give `pages` when the
   reviewer opens the bench under any other name, or through a proxy that changes the `Host` header.
+  A page given with `https://` or `http://` is that page only, and one given without is either.
 
 A check returns None to allow a post, or the reason it was refused, which the caller is shown.
 """
@@ -54,13 +55,19 @@ def whois(ip, cli="tailscale"):
     return (d.get("UserProfile") or {}).get("LoginName"), name, list(node.get("Tags") or [])
 
 
-def _address(text):
-    """A page's address as it is compared: the host, with its port when that is not the usual one.
-    A browser leaves the usual port of `http` and `https` out, so it is left out here too."""
+def _page(text):
+    """A page as it is compared: its scheme ("" when none is written) and its host, with the port when
+    that is not the usual one. A browser leaves the usual port of `http` and `https` out, so it is left
+    out here too."""
     scheme, _, rest = str(text or "").strip().lower().rpartition("://")
     rest = rest.strip("/")
     usual = {"http": ":80", "https": ":443"}.get(scheme)
-    return rest.removesuffix(usual) if usual else rest
+    return scheme, rest.removesuffix(usual) if usual else rest
+
+
+def _address(text):
+    """The host and port of `_page`, for a comparison with a header that carries no scheme."""
+    return _page(text)[1]
 
 
 def _listed(names):
@@ -87,7 +94,7 @@ def _other_site(headers, direct, pages=()):
     also the host the request is for. That is not enough by itself, because a website can point its own
     name at the bench, and the two agree then. So the name has to be one that only the reviewer's side
     can give out (`_own_name`), and with `direct` (this machine, no proxy) it has to be this machine's.
-    A page listed in `pages` is always the bench's own.
+    A page listed in `pages` is always the bench's own, with either scheme when none was written.
     """
     origin = str(headers.get("Origin") or "").strip()
     if not origin:
@@ -96,7 +103,7 @@ def _other_site(headers, direct, pages=()):
         host = urllib.parse.urlsplit(origin).hostname or ""
     except ValueError:
         return origin
-    if _address(origin) in pages:
+    if _page(origin) in pages or ("", _address(origin)) in pages:
         return None
     if direct:
         try:
@@ -115,9 +122,10 @@ def tailnet_users(logins, devices=None, cli="tailscale", ask=None, ttl_s=300.0, 
 
     `ask(ip)` answers like `whois`; it is there for tests and defaults to the `tailscale` CLI.
     Answers are kept for `ttl_s` seconds. `pages` are the bench's own addresses beside the ones that are
-    known without it, as the browser shows them (for example "https://bench.example.org").
+    known without it, as the browser shows them (for example "https://bench.example.org"). One written
+    without a scheme ("bench.example.org") stands for both `https` and `http`.
     """
-    pages = {_address(p) for p in _listed(pages)} - {""}
+    pages = {p for p in map(_page, _listed(pages)) if p[1]}
     allowed = {str(x).lower() for x in _listed(logins)}
     named = {str(x).lower() for x in _listed(devices)} if devices is not None else None
     cache = {}

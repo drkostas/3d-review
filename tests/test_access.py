@@ -112,6 +112,24 @@ def test_the_usual_port_in_a_listed_page_changes_nothing():
         assert may("127.0.0.1", {**via, "Origin": no})
 
 
+def test_a_listed_page_with_a_scheme_is_that_scheme_only():
+    via = {**served("alice@example.com", "100.64.0.5"), "Host": "127.0.0.1:8766"}
+    who = lambda ip: WHO.get(ip, (None, None, []))
+    secure, plain = "https://bench.example.net", "http://bench.example.net"
+    for page, yes, no in (("https://bench.example.net", [secure], [plain]),
+                          ("https://bench.example.net:443", [secure], [plain]),
+                          ("HTTP://Bench.example.net/", [plain], [secure]),
+                          ("https://bench.example.net:8443", [secure + ":8443"], [plain + ":8443", secure]),
+                          ("bench.example.net", [secure, plain], [secure + ":8443"]),
+                          ("bench.example.net:8443", [secure + ":8443", plain + ":8443"], [secure]),
+                          ([secure, plain], [secure, plain], ["https://example.org"])):
+        may = access.tailnet_users("alice@example.com", ask=who, pages=page)
+        for origin in yes:
+            assert may("127.0.0.1", {**via, "Origin": origin}) is None, (page, origin)
+        for origin in no:
+            assert origin in may("127.0.0.1", {**via, "Origin": origin}), (page, origin)
+
+
 def test_an_empty_text_and_an_empty_name_are_nobody():
     unnamed = lambda ip: ("alice@example.com", None, [])
     empty = lambda ip: ("alice@example.com", "", [])
