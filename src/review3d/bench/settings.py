@@ -9,7 +9,8 @@
     post_from = ["alice@example.com"]   # optional: only these Tailscale users may post
     post_devices = ["laptop"]           # optional: and only from these devices
     post_pages = ["https://bench.example.org"]   # optional: the bench's address, when it is not this
-                                        # machine's or a Tailscale one (see `access`)
+                                        # machine's or a Tailscale one (see `access`). Without
+                                        # "https://" it stands for https and http
     tailscale = "tailscale"             # the Tailscale command, for `tailscale whois`
 
 Relative paths are resolved against the folder that holds the TOML file. A missing file gives the

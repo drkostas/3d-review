@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Access: a page in `post_pages` written with `https://` or `http://` is that page only.** The scheme was left out of the comparison, so `https://bench.example.org` also named the page without encryption. **A bench that is opened with a scheme other than the one listed is refused now**, so list the address as the browser shows it. A page written without a scheme (`bench.example.org`) stands for both, as before.
+
 ## 0.5.1
 
 Two small gaps left in 0.5.0. Each has a test that fails on 0.5.0.
