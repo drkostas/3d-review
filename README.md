@@ -98,6 +98,11 @@ The skill is the review loop as we ran it. It covers writing the person's requir
 - The bench includes three.js r169 (MIT, licence in `bench/static/vendor`).
 - Reading through Penpot's exporter depends on the exporter service working. The default `pull` reads the stored geometry and does not need it.
 
+## Related projects
+
+- [3d-base](https://github.com/drkostas/3d-base) draws pictures of 3D meshes without a display and checks exported STL files.
+- [3d-card](https://github.com/drkostas/3d-card) turns 3D-printable parts into one printable card, like the sprue of a model kit.
+
 ## Development
 
 ```bash
